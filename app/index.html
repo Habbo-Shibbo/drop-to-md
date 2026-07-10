@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>drop-to-md — 丟進來，變 Markdown。</title>
+<style>
+  :root {
+    --fs-base: 17px;
+    --ink:#1a1a1a; --muted:#767676; --line:#e3e0da; --bg:#f4f2ee; --card:#fff; --accent:#4a5f8a;
+  }
+  * { box-sizing:border-box; }
+  html { font-size: var(--fs-base); }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font-family:"PingFang TC","Heiti TC",system-ui,sans-serif;
+         font-size:1rem; line-height:1.7; }
+  header { padding:18px 24px 10px; border-bottom:1px solid var(--line); background:var(--card); }
+  header h1 { margin:0; font-size:1.7rem; }
+  header p { margin:6px 0 0; color:var(--muted); font-size:0.95rem; }
+
+  .layout { display:grid; grid-template-columns: 30% 35% 35%; height: calc(100vh - 84px); }
+  .col { min-width:0; overflow-y:auto; padding:20px; }
+  .col + .col { border-left:1px solid var(--line); }
+  .col-left { background:#faf9f6; }
+  .col-mid { background:var(--card); }
+  .col-right { background:var(--card); }
+
+  h2.col-title { font-size:1.15rem; margin:0 0 12px; }
+  h3.sub-title { font-size:1rem; margin:22px 0 8px; color:var(--ink); }
+
+  button { font-size:1rem; line-height:1.7; cursor:pointer; }
+  .btn { border:none; background:var(--accent); color:#fff; border-radius:10px;
+         padding:12px 20px; font-size:1rem; font-weight:600; }
+  .btn:disabled { background:#b9b6ae; cursor:default; }
+  .btn.secondary { background:#fff; color:var(--accent); border:1px solid var(--accent); }
+  .btn.small { padding:8px 14px; font-size:0.9rem; }
+
+  .drop-zone {
+    border:2px dashed var(--line); border-radius:14px; padding:32px 18px;
+    text-align:center; color:var(--muted); font-size:1rem; margin-bottom:14px;
+    background:#fff; transition: border-color .15s, background .15s;
+  }
+  .drop-zone.drag { border-color:var(--accent); background:#eef1f8; }
+  .drop-zone .dz-icon { font-size:2.2rem; margin-bottom:8px; }
+
+  .type-list { font-size:0.9rem; color:var(--muted); line-height:1.9; margin:0; padding-left:0;
+               list-style:none; display:flex; flex-wrap:wrap; gap:6px; }
+  .type-list li { background:#eee; border-radius:6px; padding:3px 9px; }
+  .type-list li.stub { color:#a07a1c; background:#fdf0d0; }
+
+  .yt-row { display:flex; gap:8px; margin:8px 0 4px; }
+  .yt-row input[type=text] { flex:1; font-size:1rem; padding:10px 12px; border:1px solid var(--line);
+                              border-radius:8px; }
+
+  .fauxbar { height:10px; background:#e6e3dc; border-radius:6px; overflow:hidden; margin:10px 0 4px; }
+  .fauxbar > i { display:block; height:100%; width:0; background:var(--accent);
+                 border-radius:6px; transition:width .4s linear; }
+  .fauxbar-label { font-size:0.9rem; color:var(--muted); }
+  .fauxbar-wrap { display:none; }
+  .fauxbar-wrap.on { display:block; }
+
+  .tech-table { width:100%; border-collapse:collapse; font-size:0.88rem; margin-top:6px; }
+  .tech-table td { padding:5px 4px; border-bottom:1px solid var(--line); }
+  .tech-table td.loc { text-align:right; white-space:nowrap; }
+  .badge { display:inline-block; border-radius:5px; padding:1px 7px; font-size:0.78rem; font-weight:600; }
+  .badge.local { background:#e1f0e1; color:#1e6b1e; }
+  .badge.cloud { background:#eaf0fb; color:#2d4f8a; }
+  .badge.hybrid { background:#fdf0d0; color:#8a5a00; }
+
+  .summary-panel { border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-top:10px;
+                    background:#fff; }
+  .summary-panel.disabled { opacity:.5; pointer-events:none; }
+  .summary-row { margin:10px 0; }
+  .summary-row label { display:block; font-size:0.88rem; color:var(--muted); margin-bottom:4px; }
+  .summary-row select, .summary-row input[type=text] {
+    width:100%; font-size:0.95rem; padding:8px 10px; border:1px solid var(--line); border-radius:8px;
+  }
+  .summary-row input[type=range] { width:100%; }
+
+  .meta-bar { display:flex; gap:14px; flex-wrap:wrap; align-items:center; font-size:0.85rem;
+              color:var(--muted); border-bottom:1px solid var(--line); padding-bottom:10px; margin-bottom:14px; }
+  .meta-bar .ocr-flag { color:#8a5a00; background:#fdf0d0; border-radius:6px; padding:2px 8px; }
+
+  #md-render { font-size:1rem; line-height:1.75; }
+  #md-render :is(h1,h2,h3) { line-height:1.35; }
+  #md-render pre { background:#f4f2ee; padding:10px 12px; border-radius:8px; overflow-x:auto; }
+  #md-render code { font-size:0.92em; }
+  .empty-hint { color:var(--muted); font-size:0.95rem; padding:30px 10px; text-align:center; }
+
+  .edit-toolbar { display:flex; gap:10px; align-items:center; margin-bottom:10px; flex-wrap:wrap; }
+  .edit-toolbar .wc { font-size:0.85rem; color:var(--muted); margin-left:auto; }
+  #edit-area { width:100%; height:60vh; font-size:1rem; line-height:1.7; padding:12px;
+               border:1px solid var(--line); border-radius:10px; font-family:ui-monospace,Menlo,monospace;
+               resize:vertical; }
+  .save-row { display:flex; gap:10px; margin-top:12px; flex-wrap:wrap; }
+
+  .status-msg { font-size:0.9rem; color:var(--muted); margin-top:8px; white-space:pre-wrap; }
+  .status-msg.err { color:#c0392b; }
+</style>
+</head>
+<body>
+<header>
+  <h1>drop-to-md</h1>
+  <p>丟進來，變 Markdown。文件、簡報、圖片一鍵轉 MD；YouTube、影片與錄音變成可讀逐字稿；任何產出一鍵摘要。</p>
+</header>
+
+<div class="layout">
+  <!-- 左欄：操作區 -->
+  <div class="col col-left">
+    <h2 class="col-title">操作</h2>
+
+    <div id="drop-zone" class="drop-zone">
+      <div class="dz-icon">📄</div>
+      <div>把檔案拖到這裡</div>
+      <div style="margin-top:10px;"><button class="btn" id="pick-btn">選檔案…</button></div>
+    </div>
+
+    <div class="fauxbar-wrap" id="convert-progress">
+      <div class="fauxbar-label" id="convert-progress-lb">處理中…</div>
+      <div class="fauxbar"><i id="convert-progress-fill"></i></div>
+    </div>
+    <div class="status-msg" id="convert-status"></div>
+
+    <h3 class="sub-title">支援的檔案類型</h3>
+    <ul class="type-list">
+      <li>pdf</li><li>docx</li><li>pptx</li><li>xlsx/xls</li><li>csv</li>
+      <li>html/htm</li><li>json</li><li>xml</li><li>txt</li><li>epub</li>
+      <li>ipynb</li><li>zip</li><li>outlook .msg</li>
+      <li>圖片 jpg/png/…</li><li>音檔 mp3/m4a/wav/…</li>
+      <li class="stub">影片 mp4/mov/…（逐字稿，Phase 4 開通）</li>
+      <li class="stub">YouTube URL（Phase 3 開通）</li>
+    </ul>
+
+    <h3 class="sub-title">YouTube 連結</h3>
+    <div class="yt-row">
+      <input type="text" id="yt-url" placeholder="貼上 YouTube 網址…" disabled>
+      <button class="btn secondary" id="yt-go" disabled>轉換</button>
+    </div>
+    <div class="status-msg">Phase 3 開通後可用。</div>
+
+    <h3 class="sub-title">技術棧（本地／雲端）</h3>
+    <table class="tech-table">
+      <tr><td>markitdown（檔案轉檔）</td><td class="loc"><span class="badge local">本地</span></td></tr>
+      <tr><td>tesseract（OCR）</td><td class="loc"><span class="badge local">本地</span></td></tr>
+      <tr><td>whisper（逐字稿）</td><td class="loc"><span class="badge local">本地</span></td></tr>
+      <tr><td>yt-dlp（YouTube 字幕）</td><td class="loc"><span class="badge hybrid">本地執行／連 YouTube</span></td></tr>
+      <tr><td>Claude / Codex（摘要、標點）</td><td class="loc"><span class="badge cloud">雲端（你自己的訂閱）</span></td></tr>
+    </table>
+
+    <h3 class="sub-title">摘要選項</h3>
+    <div class="summary-panel disabled" id="summary-panel">
+      <div class="summary-row">
+        <label>長度（相對原文 %）</label>
+        <input type="range" id="sum-length" min="20" max="100" step="20" value="40">
+        <div style="text-align:center; font-size:0.85rem; color:var(--muted);" id="sum-length-val">40%</div>
+      </div>
+      <div class="summary-row">
+        <label>語氣</label>
+        <select id="sum-tone">
+          <option value="formal">正式（書面語，適合存檔）</option>
+          <option value="casual">隨和（像跟同事聊天）</option>
+          <option value="concise">精簡俐落（最短句、多條列）</option>
+          <option value="persuasive">說服．行銷</option>
+          <option value="neutral">中立客觀（記者式）</option>
+        </select>
+      </div>
+      <div class="summary-row">
+        <label>讀者角色</label>
+        <select id="sum-audience">
+          <option value="exec">決策主管</option>
+          <option value="tech">技術實作者</option>
+          <option value="sales">業務．客戶溝通</option>
+          <option value="finance">財務．營運</option>
+          <option value="layperson">完全外行</option>
+          <option value="custom">自訂…</option>
+        </select>
+        <input type="text" id="sum-audience-custom" placeholder="自訂讀者說明…" style="margin-top:6px; display:none;">
+      </div>
+      <button class="btn" id="sum-go" disabled>產生摘要（Phase 5 開通）</button>
+    </div>
+  </div>
+
+  <!-- 中欄：MD 閱讀 -->
+  <div class="col col-mid">
+    <h2 class="col-title">預覽</h2>
+    <div class="meta-bar" id="meta-bar" style="display:none;">
+      <span id="meta-filename"></span>
+      <span id="meta-source"></span>
+      <span class="ocr-flag" id="meta-ocr" style="display:none;">已用 OCR 辨識，可能有誤</span>
+    </div>
+    <div id="md-render">
+      <div class="empty-hint">拖檔案或選檔案後，這裡會顯示轉出的 Markdown。</div>
+    </div>
+  </div>
+
+  <!-- 右欄：編輯（diff 引擎為 Phase 6） -->
+  <div class="col col-right">
+    <h2 class="col-title">編輯</h2>
+    <div class="edit-toolbar">
+      <button class="btn small secondary" id="trace-toggle" disabled>Trace 對照（Phase 6 開通）</button>
+      <span class="wc" id="edit-wc">0 字</span>
+    </div>
+    <textarea id="edit-area" placeholder="轉出的 Markdown 會出現在這裡，可直接編輯…"></textarea>
+    <div class="save-row">
+      <button class="btn secondary" id="save-main-btn">存為 &lt;原檔名&gt;.md（覆寫）</button>
+      <button class="btn" id="save-edit-btn">存為 &lt;原檔名&gt;.edit.md</button>
+    </div>
+    <div class="status-msg" id="save-status"></div>
+  </div>
+</div>
+
+<script src="/lib/marked.min.js"></script>
+<script>
+const STATE = {
+  currentInput: null,   // { path, name }
+  currentMd: "",
+  editContent: "",
+  editTraceOn: false,
+  summaryPanel: {},
+  config: null,
+};
+
+async function fetchJson(url, opts) {
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+  return data;
+}
+
+function fauxBar(prefix, etaSec, label) {
+  const wrap = document.getElementById(prefix);
+  const fill = document.getElementById(prefix + "-fill");
+  const lb = document.getElementById(prefix + "-lb");
+  wrap.classList.add("on");
+  const start = Date.now();
+  const dots = ["", "·", "··", "···"];
+  const t = setInterval(() => {
+    const e = (Date.now() - start) / 1000;
+    let pct = e < etaSec ? 88 * (e / etaSec) : 88 + Math.min(9, (e - etaSec) * 0.4);
+    fill.style.width = Math.min(98, pct) + "%";
+    if (lb) lb.textContent = (label || "處理中") + dots[Math.floor(e * 2) % 4] + "（已 " + Math.round(e) + " 秒）";
+  }, 250);
+  return {
+    done() {
+      clearInterval(t);
+      fill.style.width = "100%";
+      if (lb) lb.textContent = "完成";
+      setTimeout(() => wrap.classList.remove("on"), 600);
+    },
+    fail(msg) {
+      clearInterval(t);
+      wrap.classList.remove("on");
+      setStatus("convert-status", msg || "失敗", true);
+    },
+  };
+}
+
+function setStatus(id, msg, isErr) {
+  const el = document.getElementById(id);
+  el.textContent = msg || "";
+  el.classList.toggle("err", !!isErr);
+}
+
+function renderMd(mdText) {
+  const html = (window.marked && window.marked.parse) ? window.marked.parse(mdText) : mdText;
+  document.getElementById("md-render").innerHTML = html;
+}
+
+function loadResultIntoUI(name, content, meta) {
+  STATE.currentMd = content;
+  STATE.editContent = content;
+  renderMd(content);
+  document.getElementById("edit-area").value = content;
+  updateWordCount();
+
+  const bar = document.getElementById("meta-bar");
+  bar.style.display = "flex";
+  document.getElementById("meta-filename").textContent = "檔名：" + name;
+  document.getElementById("meta-source").textContent = "來源：本機檔案轉換";
+  const ocrEl = document.getElementById("meta-ocr");
+  ocrEl.style.display = (meta && meta.usedOcr) ? "inline-block" : "none";
+}
+
+function updateWordCount() {
+  const v = document.getElementById("edit-area").value;
+  const chars = v.replace(/\s/g, "").length;
+  document.getElementById("edit-wc").textContent = chars + " 字";
+}
+
+async function convertPath(path, displayName) {
+  setStatus("convert-status", "");
+  const bar = fauxBar("convert-progress", 15, "轉換中");
+  try {
+    const r = await fetchJson("/api/convert-file", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path }),
+    });
+    bar.done();
+    STATE.currentInput = { path, name: displayName || r.outputMd };
+    loadResultIntoUI(r.outputMd, r.content, r.meta);
+    setStatus("convert-status", "完成：" + r.outputMd + (r.meta && r.meta.usedOcr ? "（已用 OCR）" : ""));
+  } catch (e) {
+    bar.fail("轉換失敗：" + e.message);
+  }
+}
+
+async function uploadAndConvert(file) {
+  setStatus("convert-status", "");
+  const bar = fauxBar("convert-progress", 8, "上傳中");
+  try {
+    const fd = new FormData();
+    fd.append("file", file, file.name);
+    const up = await fetchJson("/api/upload", { method: "POST", body: fd });
+    bar.done();
+    await convertPath(up.path, up.name);
+  } catch (e) {
+    bar.fail("上傳失敗：" + e.message);
+  }
+}
+
+// ---------- 拖放 ----------
+const dz = document.getElementById("drop-zone");
+["dragenter", "dragover"].forEach(ev =>
+  dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add("drag"); }));
+["dragleave", "drop"].forEach(ev =>
+  dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove("drag"); }));
+dz.addEventListener("drop", e => {
+  const files = e.dataTransfer.files;
+  if (files && files.length) uploadAndConvert(files[0]);
+});
+
+// ---------- 選檔案 ----------
+document.getElementById("pick-btn").addEventListener("click", async () => {
+  try {
+    const r = await fetchJson("/api/pick-file");
+    const paths = r.paths || [];
+    if (!paths.length) return;
+    for (const p of paths) {
+      await convertPath(p, p.split("/").pop());
+    }
+  } catch (e) {
+    setStatus("convert-status", "選檔失敗：" + e.message, true);
+  }
+});
+
+// ---------- 摘要面板（stub） ----------
+document.getElementById("sum-length").addEventListener("input", e => {
+  document.getElementById("sum-length-val").textContent = e.target.value + "%";
+});
+document.getElementById("sum-audience").addEventListener("change", e => {
+  document.getElementById("sum-audience-custom").style.display = e.target.value === "custom" ? "block" : "none";
+});
+
+// ---------- 編輯區 ----------
+document.getElementById("edit-area").addEventListener("input", updateWordCount);
+
+document.getElementById("save-main-btn").addEventListener("click", async () => {
+  if (!STATE.currentInput) { setStatus("save-status", "還沒有轉換結果可存。", true); return; }
+  if (!confirm("確定要覆寫 " + STATE.currentInput.name + " 嗎？")) return;
+  await doSave("main");
+});
+document.getElementById("save-edit-btn").addEventListener("click", () => doSave("edit"));
+
+async function doSave(variant) {
+  if (!STATE.currentInput) { setStatus("save-status", "還沒有轉換結果可存。", true); return; }
+  const content = document.getElementById("edit-area").value;
+  const filename = STATE.currentInput.name.replace(/\.md$/, "");
+  try {
+    const r = await fetchJson("/api/save", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filename, content, variant }),
+    });
+    setStatus("save-status", "已存檔：" + r.saved);
+  } catch (e) {
+    setStatus("save-status", "存檔失敗：" + e.message, true);
+  }
+}
+
+// ---------- 初始化 ----------
+(async () => {
+  try {
+    const r = await fetchJson("/api/config");
+    STATE.config = r.config;
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>

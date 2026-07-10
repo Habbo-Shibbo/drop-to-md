@@ -1,6 +1,7 @@
 venv/
 uploads/
-work/
+work/*
+!work/test-assets/
 outputs/
 __pycache__/
 *.pyc
