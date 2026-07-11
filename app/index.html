@@ -128,15 +128,30 @@
       <li>ipynb</li><li>zip</li><li>outlook .msg</li>
       <li>圖片 jpg/png/…</li><li>音檔 mp3/m4a/wav/…</li>
       <li class="stub">影片 mp4/mov/…（逐字稿，Phase 4 開通）</li>
-      <li class="stub">YouTube URL（Phase 3 開通）</li>
+      <li>YouTube URL（摘要／逐字稿）</li>
     </ul>
 
     <h3 class="sub-title">YouTube 連結</h3>
     <div class="yt-row">
-      <input type="text" id="yt-url" placeholder="貼上 YouTube 網址…" disabled>
-      <button class="btn secondary" id="yt-go" disabled>轉換</button>
+      <input type="text" id="yt-url" placeholder="貼上 YouTube 網址…">
+      <button class="btn secondary" id="yt-go">轉換</button>
     </div>
-    <div class="status-msg">Phase 3 開通後可用。</div>
+    <div id="yt-mode-row" style="display:none; margin:8px 0;">
+      <div style="font-size:0.9rem; color:var(--muted); margin-bottom:6px;" id="yt-title-lb"></div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn small" id="yt-summary-btn">AI 摘要</button>
+        <button class="btn small secondary" id="yt-transcript-btn">可讀逐字稿</button>
+        <button class="btn small secondary" id="yt-cancel-btn">取消</button>
+      </div>
+    </div>
+    <div class="fauxbar-wrap" id="yt-progress">
+      <div class="fauxbar-label" id="yt-progress-lb">處理中…</div>
+      <div class="fauxbar"><i id="yt-progress-fill"></i></div>
+    </div>
+    <div class="status-msg" id="yt-status"></div>
+    <div id="yt-update-row" style="display:none; margin-top:6px;">
+      <button class="btn small secondary" id="yt-update-btn">yt-dlp 可能過舊，按此更新</button>
+    </div>
 
     <h3 class="sub-title">技術棧（本地／雲端）</h3>
     <table class="tech-table">
@@ -227,10 +242,11 @@ async function fetchJson(url, opts) {
   return data;
 }
 
-function fauxBar(prefix, etaSec, label) {
+function fauxBar(prefix, etaSec, label, statusId) {
   const wrap = document.getElementById(prefix);
   const fill = document.getElementById(prefix + "-fill");
   const lb = document.getElementById(prefix + "-lb");
+  statusId = statusId || "convert-status";
   wrap.classList.add("on");
   const start = Date.now();
   const dots = ["", "·", "··", "···"];
@@ -250,7 +266,11 @@ function fauxBar(prefix, etaSec, label) {
     fail(msg) {
       clearInterval(t);
       wrap.classList.remove("on");
-      setStatus("convert-status", msg || "失敗", true);
+      setStatus(statusId, msg || "失敗", true);
+    },
+    relabel(newLabel, newEta) {
+      label = newLabel;
+      if (newEta) etaSec = newEta;
     },
   };
 }
@@ -266,7 +286,7 @@ function renderMd(mdText) {
   document.getElementById("md-render").innerHTML = html;
 }
 
-function loadResultIntoUI(name, content, meta) {
+function loadResultIntoUI(name, content, meta, sourceLabel) {
   STATE.currentMd = content;
   STATE.editContent = content;
   renderMd(content);
@@ -276,7 +296,7 @@ function loadResultIntoUI(name, content, meta) {
   const bar = document.getElementById("meta-bar");
   bar.style.display = "flex";
   document.getElementById("meta-filename").textContent = "檔名：" + name;
-  document.getElementById("meta-source").textContent = "來源：本機檔案轉換";
+  document.getElementById("meta-source").textContent = "來源：" + (sourceLabel || "本機檔案轉換");
   const ocrEl = document.getElementById("meta-ocr");
   ocrEl.style.display = (meta && meta.usedOcr) ? "inline-block" : "none";
 }
@@ -341,6 +361,96 @@ document.getElementById("pick-btn").addEventListener("click", async () => {
     }
   } catch (e) {
     setStatus("convert-status", "選檔失敗：" + e.message, true);
+  }
+});
+
+// ---------- YouTube ----------
+const YT = { url: "", title: "", useWhisper: false };
+
+const YT_SOURCE_LABEL = {
+  "subs": "YouTube 官方字幕",
+  "auto-subs": "YouTube 自動字幕",
+  "whisper": "YouTube（Whisper 轉錄）",
+};
+
+function ytReset() {
+  document.getElementById("yt-mode-row").style.display = "none";
+  document.getElementById("yt-update-row").style.display = "none";
+  setStatus("yt-status", "");
+}
+
+document.getElementById("yt-go").addEventListener("click", async () => {
+  const url = document.getElementById("yt-url").value.trim();
+  if (!url) { setStatus("yt-status", "請先貼上 YouTube 網址。", true); return; }
+  ytReset();
+  const bar = fauxBar("yt-progress", 12, "抓取字幕中", "yt-status");
+  try {
+    const r = await fetchJson("/api/youtube/probe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    bar.done();
+    YT.url = url;
+    YT.title = r.title || url;
+    if (r.hasSubs || r.hasAutoSubs) {
+      YT.useWhisper = false;
+      document.getElementById("yt-title-lb").textContent =
+        "「" + YT.title + "」（" + (r.hasSubs ? "官方字幕" : "自動字幕") + "）— 選擇轉換方式：";
+      document.getElementById("yt-mode-row").style.display = "block";
+    } else {
+      // 無字幕 → 原生 dialog 問 whisper
+      const ok = confirm("這支影片沒有字幕（官方／自動皆無）。\n要改用 Whisper 語音轉錄嗎？（較慢，影片越長越久）");
+      if (!ok) { setStatus("yt-status", "已取消。"); return; }
+      YT.useWhisper = true;
+      await ytConvert("transcript");
+    }
+  } catch (e) {
+    bar.fail("字幕抓取失敗：" + e.message);
+    document.getElementById("yt-update-row").style.display = "block";
+  }
+});
+
+document.getElementById("yt-summary-btn").addEventListener("click", () => ytConvert("summary"));
+document.getElementById("yt-transcript-btn").addEventListener("click", () => ytConvert("transcript"));
+document.getElementById("yt-cancel-btn").addEventListener("click", ytReset);
+
+async function ytConvert(mode) {
+  document.getElementById("yt-mode-row").style.display = "none";
+  setStatus("yt-status", "");
+  const label = YT.useWhisper
+    ? "下載音軌＋Whisper 轉錄中（影片越長越久）"
+    : (mode === "summary" ? "AI 整理摘要中" : "AI 整理逐字稿中");
+  const eta = YT.useWhisper ? 600 : 180;
+  const bar = fauxBar("yt-progress", eta, label, "yt-status");
+  try {
+    const r = await fetchJson("/api/youtube/convert", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: YT.url, mode, useWhisper: YT.useWhisper }),
+    });
+    bar.done();
+    STATE.currentInput = { path: null, name: r.outputMd };
+    loadResultIntoUI(r.outputMd, r.content, r.meta,
+      YT_SOURCE_LABEL[(r.meta && r.meta.source) || ""] || "YouTube");
+    setStatus("yt-status", "完成：" + r.outputMd);
+  } catch (e) {
+    bar.fail("轉換失敗：" + e.message);
+    document.getElementById("yt-update-row").style.display = "block";
+  }
+}
+
+document.getElementById("yt-update-btn").addEventListener("click", async () => {
+  const btn = document.getElementById("yt-update-btn");
+  btn.disabled = true; btn.textContent = "更新中…";
+  try {
+    const r = await fetchJson("/api/update-ytdlp", { method: "POST" });
+    setStatus("yt-status", "yt-dlp 更新完成，請再試一次。");
+    document.getElementById("yt-update-row").style.display = "none";
+  } catch (e) {
+    setStatus("yt-status", "更新失敗：" + e.message, true);
+  } finally {
+    btn.disabled = false; btn.textContent = "yt-dlp 可能過舊，按此更新";
   }
 });
 

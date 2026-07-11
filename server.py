@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from converters.file_convert import convert_file, AUDIO_VIDEO_EXTS  # noqa: F401 (exts re-export)
+from converters.youtube import probe as youtube_probe, convert as youtube_convert
 
 ROOT = Path(__file__).resolve().parent
 PORT = 8771
@@ -193,14 +194,42 @@ class Handler(BaseHTTPRequestHandler):
                 out_path.write_text(b.get("content", ""), encoding="utf-8")
                 return self._send(200, {"ok": True, "saved": out_path.name})
 
-            # --- Phase 3+ placeholders ---
+            if path == "/api/youtube/probe":
+                b = self._body_json()
+                url = (b.get("url") or "").strip()
+                if not url:
+                    return self._send(400, {"error": "缺少 YouTube 網址"})
+                cfg = load_config()
+                try:
+                    result = youtube_probe(url, WORK_DIR, cfg)
+                except subprocess.TimeoutExpired:
+                    return self._send(504, {"error": "抓取字幕逾時，yt-dlp 可能過舊或網路異常"})
+                return self._send(200, result)
+
+            if path == "/api/youtube/convert":
+                b = self._body_json()
+                url = (b.get("url") or "").strip()
+                mode = b.get("mode", "summary")
+                use_whisper = bool(b.get("useWhisper"))
+                if not url:
+                    return self._send(400, {"error": "缺少 YouTube 網址"})
+                cfg = load_config()
+                result = youtube_convert(url, mode, WORK_DIR, OUTPUTS_DIR, cfg, use_whisper=use_whisper)
+                return self._send(200, result)
+
+            if path == "/api/update-ytdlp":
+                proc = subprocess.run(["brew", "upgrade", "yt-dlp"], capture_output=True, text=True, timeout=180)
+                ok = proc.returncode == 0
+                return self._send(200 if ok else 500, {
+                    "ok": ok,
+                    "output": (proc.stdout or "") + (proc.stderr or ""),
+                })
+
+            # --- Phase 4+ placeholders ---
             if path in (
-                "/api/youtube/probe",
-                "/api/youtube/convert",
                 "/api/audio/convert",
                 "/api/summarize",
                 "/api/update-markitdown",
-                "/api/update-ytdlp",
             ):
                 return self._send(501, {"error": "not implemented yet (later phase)"})
 

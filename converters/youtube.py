@@ -1,0 +1,372 @@
+"""功能 C（YouTube 字幕鏈）。
+
+Pipeline:
+  probe：實跑 yt-dlp --skip-download --write-subs --write-auto-subs
+         --sub-langs "<config sub_langs>" -o "work/%(id)s" <url>
+         看 work/ 有無 .vtt 判斷有無字幕（不 parse --list-subs 表格）。
+         probe 存下的字幕檔 convert 直接用，不重下。
+  convert：vtt 解析＋自動字幕去重 → 字幕全文＋時間資訊寫 work/<id>.subtitle.txt
+         → mode=summary 走 prompts/youtube_summary.txt
+           mode=transcript 走 prompts/transcript_punctuate.txt
+         → headless AI Write 到 work/ 再讀回、存 outputs/。
+  無字幕 → 前端問使用者是否要 whisper → yt-dlp -x --audio-format mp3 下載音軌
+         → 走 audio.py 的 whisper 管線。
+"""
+import json
+import re
+import subprocess
+from pathlib import Path
+
+from converters.summarize import run_prompt_to_file
+
+ROOT = Path(__file__).resolve().parent.parent
+
+TIME_RE = re.compile(r"(\d{2}):(\d{2}):(\d{2})\.(\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})\.(\d{3})")
+TAG_RE = re.compile(r"</?c[^>]*>")  # <c>, <c.colorFFFFFF>, </c>
+TIMESTAMP_TAG_RE = re.compile(r"<\d{2}:\d{2}:\d{2}\.\d{3}>")  # per-word timing tags
+
+
+# emoji／symbol／pictograph 區塊（涵蓋常見 YouTube 標題 emoji），檔名要濾掉
+_EMOJI_RE = re.compile(
+    "["
+    "\U0001F300-\U0001FAFF"  # symbols & pictographs（含臉部表情、物件等）
+    "\U00002600-\U000027BF"  # misc symbols / dingbats
+    "\U0001F1E6-\U0001F1FF"  # regional indicator（國旗）
+    "\U00002190-\U000021FF"  # arrows
+    "\U00002B00-\U00002BFF"  # misc symbols and arrows
+    "\U0000FE0F"              # variation selector-16
+    "]+"
+)
+
+
+def slugify(name: str) -> str:
+    """title → 安全檔名 slug：去 emoji、去全形／半形標點符號等特殊字元，
+    空白轉底線，保留中英文與數字，截長度避免路徑過長。"""
+    base = (name or "").strip()
+    base = _EMOJI_RE.sub("", base)
+    # 去除檔名不安全字元＋常見全形標點（？！「」『』：，。、～·…（）())
+    base = re.sub(r"[\\/:*?\"<>|？！「」『』：，。、～·…（）]+", "", base)
+    base = re.sub(r"\s+", "_", base).strip("_")
+    base = re.sub(r"_{2,}", "_", base)
+    base = base.strip("._") or "youtube"
+    return base[:80]
+
+
+def video_id_from_url(url: str) -> str:
+    """從常見 YouTube URL 形式抓出 video id，抓不到就回原字串的安全片段。"""
+    m = re.search(r"(?:v=|youtu\.be/|shorts/|embed/)([A-Za-z0-9_-]{6,})", url)
+    if m:
+        return m.group(1)
+    return slugify(url)[:20] or "video"
+
+
+def _run(cmd, timeout, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **kw)
+
+
+def get_video_title(url: str, timeout: int = 60) -> str:
+    proc = _run(["yt-dlp", "--skip-download", "--print", "%(title)s", url], timeout=timeout)
+    title = (proc.stdout or "").strip().splitlines()[0] if proc.stdout.strip() else ""
+    return title or url
+
+
+def fetch_subtitles(url: str, work_dir: Path, cfg: dict, timeout: int = 90) -> dict:
+    """probe：實跑 yt-dlp 抓字幕存到 work/，回 {vid, hasSubs, hasAutoSubs, subLang, vttPath, source}。
+
+    yt-dlp 對「同時要求官方＋自動字幕」時，若官方字幕存在會優先寫官方字幕檔（檔名不含 .a. 標記）；
+    自動字幕檔名同樣是 <id>.<lang>.vtt（yt-dlp 不會另外加 auto 標記到檔名，因此用「這次 run 只
+    要求 --write-auto-subs 且 --skip-download 沒有 --write-subs」二階段 probe 分辨官方／自動）。
+    """
+    work_dir.mkdir(parents=True, exist_ok=True)
+    vid = video_id_from_url(url)
+    sub_langs = (cfg or {}).get("sub_langs", "zh-TW,zh-Hant,zh,zh-Hans,zh-CN,en")
+
+    # 清掉這個 id 舊的殘留字幕，避免誤判為這次抓到的
+    for old in work_dir.glob(f"{vid}.*.vtt"):
+        try:
+            old.unlink()
+        except OSError:
+            pass
+
+    # 第一階段：只要官方字幕（--write-subs），不要自動字幕
+    proc1 = _run(
+        ["yt-dlp", "--skip-download", "--write-subs", "--sub-langs", sub_langs,
+         "-o", f"work/{vid}", url],
+        timeout=timeout, cwd=str(ROOT),
+    )
+    official_files = sorted(work_dir.glob(f"{vid}.*.vtt"))
+
+    source = None
+    vtt_path = None
+    sub_lang = None
+
+    if official_files:
+        vtt_path = official_files[0]
+        sub_lang = vtt_path.suffixes[-2].lstrip(".") if len(vtt_path.suffixes) >= 2 else ""
+        source = "subs"
+    else:
+        # 第二階段：官方沒有 → 試自動字幕
+        proc2 = _run(
+            ["yt-dlp", "--skip-download", "--write-auto-subs", "--sub-langs", sub_langs,
+             "-o", f"work/{vid}", url],
+            timeout=timeout, cwd=str(ROOT),
+        )
+        auto_files = sorted(work_dir.glob(f"{vid}.*.vtt"))
+        if auto_files:
+            vtt_path = auto_files[0]
+            sub_lang = vtt_path.suffixes[-2].lstrip(".") if len(vtt_path.suffixes) >= 2 else ""
+            source = "auto-subs"
+
+    title = get_video_title(url, timeout=timeout)
+
+    return {
+        "vid": vid,
+        "title": title,
+        "hasSubs": source == "subs",
+        "hasAutoSubs": source == "auto-subs",
+        "subLang": sub_lang or "",
+        "vttPath": str(vtt_path) if vtt_path else "",
+        "source": source,  # "subs" | "auto-subs" | None
+    }
+
+
+def _clean_cue_text(raw: str) -> str:
+    """去掉 <c>...</c> 樣式標記與逐字時間戳 <00:00:01.234>，保留純文字，去頭尾空白。"""
+    text = TIMESTAMP_TAG_RE.sub("", raw)
+    text = TAG_RE.sub("", text)
+    text = text.replace("&nbsp;", " ")
+    text = re.sub(r"[ \t]+", " ", text).strip()
+    return text
+
+
+def parse_vtt(vtt_path: Path) -> list:
+    """解析 vtt → [{start:"HH:MM:SS", end:"HH:MM:SS", text:str}, ...]（未去重）。"""
+    raw = vtt_path.read_text(encoding="utf-8", errors="replace")
+    lines = raw.splitlines()
+    cues = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        line = lines[i]
+        m = TIME_RE.search(line)
+        if m:
+            start = f"{m.group(1)}:{m.group(2)}:{m.group(3)}"
+            end = f"{m.group(5)}:{m.group(6)}:{m.group(7)}"
+            i += 1
+            text_lines = []
+            while i < n and lines[i].strip() != "" and not TIME_RE.search(lines[i]):
+                text_lines.append(lines[i])
+                i += 1
+            text = _clean_cue_text(" ".join(text_lines))
+            if text:
+                cues.append({"start": start, "end": end, "text": text})
+        else:
+            i += 1
+    return cues
+
+
+def dedup_cues(cues: list) -> list:
+    """自動字幕去重：YouTube 自動字幕常見「滾動式」重疊——下一段字幕的文字是
+    上一段的延續，且前一段整段或大部分文字會重複出現在下一段開頭。
+
+    規則（起步版，Phase 3 已用真實影片＋合成樣本肉眼校驗）：
+      1. 若目前 cue 文字完全等同前一則 → 丟棄（原地重複）
+      2. 若前一則文字是目前 cue 文字的「前綴子字串」→ 說明目前 cue 是前一則的滾動延伸，
+         只取目前 cue 扣掉前綴後「新增」的部分，時間用目前 cue 的 start～end
+      3. 若目前 cue 文字是前一則的子字串（被前一則完整包含）→ 目前 cue 是重複/收尾，丟棄
+      4. 否則視為新內容，原樣保留
+    去重後把「新增片段」重新組回一則 cue（沿用原本的 start 時間、新增片段的實際內容），
+    確保最終輸出既不重複疊字也不誤刪語意。
+    """
+    if not cues:
+        return []
+    result = []
+    prev_text = ""
+    for cue in cues:
+        text = cue["text"]
+        if not text:
+            continue
+        if text == prev_text:
+            continue  # 完全重複
+        if prev_text and text.startswith(prev_text):
+            # 滾動延伸：只取新增部分
+            new_part = text[len(prev_text):].strip()
+            if not new_part:
+                continue
+            result.append({"start": cue["start"], "end": cue["end"], "text": new_part})
+            prev_text = text
+            continue
+        if prev_text and prev_text.endswith(text):
+            # 目前 cue 整段是前一則的子字串（收尾重複）→ 丟棄
+            continue
+        # 找不到前綴關係：檢查是否有「部分重疊」（前一則尾巴 == 目前開頭一部分）
+        overlap = _longest_overlap(prev_text, text)
+        if overlap and len(overlap) >= 2:
+            new_part = text[len(overlap):].strip()
+            if new_part:
+                result.append({"start": cue["start"], "end": cue["end"], "text": new_part})
+            prev_text = text
+            continue
+        # 全新內容
+        result.append({"start": cue["start"], "end": cue["end"], "text": text})
+        prev_text = text
+    return result
+
+
+def _longest_overlap(a: str, b: str) -> str:
+    """找 a 的尾段與 b 的開頭段的最長重疊字串（處理捲動字幕的部分重疊，非嚴格前綴）。"""
+    max_check = min(len(a), len(b), 60)
+    for length in range(max_check, 1, -1):
+        if a[-length:] == b[:length]:
+            return b[:length]
+    return ""
+
+
+def build_subtitle_text(cues: list) -> str:
+    """組成字幕全文＋粗時間資訊，寫入 work/<id>.subtitle.txt 的內容格式。"""
+    lines = []
+    for cue in cues:
+        lines.append(f"[{cue['start']}] {cue['text']}")
+    return "\n".join(lines)
+
+
+def probe(url: str, work_dir: Path, cfg: dict) -> dict:
+    """POST /api/youtube/probe 的核心邏輯。回傳前端要的欄位。"""
+    info = fetch_subtitles(url, work_dir, cfg)
+    return {
+        "title": info["title"],
+        "hasSubs": info["hasSubs"],
+        "hasAutoSubs": info["hasAutoSubs"],
+        "subLang": info["subLang"],
+        "vid": info["vid"],
+    }
+
+
+PROMPT_BY_MODE = {
+    "summary": "youtube_summary.txt",
+    "transcript": "transcript_punctuate.txt",
+}
+
+SOURCE_LABEL = {
+    "subs": "YouTube 官方字幕",
+    "auto-subs": "YouTube 自動字幕",
+    "whisper": "本機 Whisper 語音辨識",
+}
+
+
+def convert(url: str, mode: str, work_dir: Path, outputs_dir: Path, cfg: dict,
+            use_whisper: bool = False) -> dict:
+    """POST /api/youtube/convert 核心邏輯。回 {outputMd, content, meta}。
+
+    有字幕（probe 已存於 work/）→ 直接用，不重下。
+    無字幕且 use_whisper=True → yt-dlp -x --audio-format mp3 下載音軌 → 走 audio.py 的 whisper 管線。
+    """
+    if mode not in PROMPT_BY_MODE:
+        raise ValueError(f"未知的 mode：{mode}")
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    outputs_dir.mkdir(parents=True, exist_ok=True)
+
+    vid = video_id_from_url(url)
+    existing = sorted(work_dir.glob(f"{vid}.*.vtt"))
+    source = None
+    vtt_path = None
+    if existing:
+        vtt_path = existing[0]
+        # 判斷 source：probe 階段已經決定過，這裡用檔案是否為官方語系猜不準，
+        # 所以 probe 回傳時前端會把 source 一併帶回來；這裡保守重新 probe 一次確認。
+        info = fetch_subtitles(url, work_dir, cfg)
+        source = info["source"]
+        vtt_path = Path(info["vttPath"]) if info["vttPath"] else vtt_path
+    else:
+        info = fetch_subtitles(url, work_dir, cfg)
+        source = info["source"]
+        vtt_path = Path(info["vttPath"]) if info["vttPath"] else None
+
+    title = get_video_title(url)
+
+    if not vtt_path or not vtt_path.exists():
+        if not use_whisper:
+            raise RuntimeError("這支影片沒有可用字幕（官方／自動皆無）。")
+        return _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg)
+
+    cues = parse_vtt(vtt_path)
+    if source == "auto-subs":
+        cues = dedup_cues(cues)
+
+    subtitle_text = build_subtitle_text(cues)
+    char_count = len(re.sub(r"\s", "", subtitle_text))
+    if char_count == 0:
+        raise RuntimeError("字幕解析後內容為空，可能是格式不相容。")
+
+    subtitle_path = work_dir / f"{vid}.subtitle.txt"
+    subtitle_path.write_text(subtitle_text, encoding="utf-8")
+
+    return _run_ai_stage(
+        mode=mode, vid=vid, title=title, video_url=url,
+        source_label=SOURCE_LABEL.get(source, source or "字幕"),
+        subtitle_rel_path=str(subtitle_path.relative_to(ROOT)),
+        char_count=char_count, work_dir=work_dir, outputs_dir=outputs_dir, cfg=cfg,
+        meta_source=source,
+    )
+
+
+def _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg):
+    """無字幕分支：下載音軌→whisper 逐字稿（純規則加時間軸，不經 AI；符合 D 管線）。
+
+    summary 模式在無字幕＋whisper 情境下，一樣可以把 whisper 逐字稿當「字幕」送進
+    AI 摘要 prompt；transcript 模式則直接沿用 audio.py 的 segment 輸出（whisper 已含標點，
+    不需要再標點）。
+    """
+    from converters.audio import download_audio_mp3, transcribe_and_segment
+
+    mp3_path = download_audio_mp3(url, work_dir, vid)
+    transcript_text, segmented_text = transcribe_and_segment(mp3_path, work_dir, cfg)
+
+    char_count = len(re.sub(r"\s", "", transcript_text))
+    if mode == "transcript":
+        out_path = outputs_dir / f"{slugify(title)}.transcript.md"
+        header = f"# {title}\n\n來源：{url}（字幕來源：{SOURCE_LABEL['whisper']}）\n\n## 逐字稿\n\n"
+        content = header + segmented_text
+        out_path.write_text(content, encoding="utf-8")
+        return {
+            "outputMd": out_path.name,
+            "content": content,
+            "meta": {"title": title, "videoUrl": url, "source": "whisper"},
+        }
+
+    # summary 模式：把 whisper 全文當字幕文字，走 AI 摘要
+    subtitle_path = work_dir / f"{vid}.subtitle.txt"
+    subtitle_path.write_text(transcript_text, encoding="utf-8")
+    return _run_ai_stage(
+        mode="summary", vid=vid, title=title, video_url=url,
+        source_label=SOURCE_LABEL["whisper"],
+        subtitle_rel_path=str(subtitle_path.relative_to(ROOT)),
+        char_count=char_count, work_dir=work_dir, outputs_dir=outputs_dir, cfg=cfg,
+        meta_source="whisper",
+    )
+
+
+def _run_ai_stage(mode, vid, title, video_url, source_label, subtitle_rel_path, char_count,
+                   work_dir, outputs_dir, cfg, meta_source):
+    template_name = PROMPT_BY_MODE[mode]
+    stem = slugify(title)
+    output_rel = f"work/{vid}.{mode}-output.md"
+    params = {
+        "subtitle_path": subtitle_rel_path,
+        "title": title,
+        "video_url": video_url,
+        "source": source_label,
+        "output_path": output_rel,
+    }
+    content = run_prompt_to_file(template_name, params, output_rel, cfg, char_count)
+
+    # summary 與 transcript 分開命名，避免同標題互相覆蓋（2026-07-11 實測踩到）
+    out_path = outputs_dir / f"{stem}.{mode}.md"
+    out_path.write_text(content, encoding="utf-8")
+
+    return {
+        "outputMd": out_path.name,
+        "content": content,
+        "meta": {"title": title, "videoUrl": video_url, "source": meta_source},
+    }
