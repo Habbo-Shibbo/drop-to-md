@@ -17,7 +17,18 @@
 
 ## 安裝指南
 
-以下步驟只需做一次。全部在「終端機」(Terminal) app 裡執行。
+以下步驟只需做一次。全部在「終端機」(Terminal) app 裡執行
+（Launchpad 搜「終端機」或「Terminal」就找得到）。
+
+### 0. 下載 drop-to-md 本身
+
+```bash
+git clone https://github.com/Habbo-Shibbo/drop-to-md ~/drop-to-md
+cd ~/drop-to-md
+```
+
+（不熟 git 的話：GitHub 頁面右上角綠色「Code」→「Download ZIP」，解壓縮後
+在終端機 `cd` 進那個資料夾也一樣。）
 
 ### 1. 裝 Homebrew（如果還沒有）
 
@@ -60,8 +71,11 @@ git clone https://github.com/microsoft/markitdown ~/markitdown
 ```bash
 python3 -m venv venv
 venv/bin/pip install 'youtube-transcript-api>=1.0.0'
-venv/bin/pip install '~/markitdown/packages/markitdown[pptx,docx,xlsx,xls,pdf,outlook,audio-transcription]'
+venv/bin/pip install "$HOME/markitdown/packages/markitdown[pptx,docx,xlsx,xls,pdf,outlook,audio-transcription]"
 ```
+
+> 注意第三行要用雙引號：單引號會讓 `~`／`$HOME` 不被展開，pip 會報
+> 「File does not exist」。
 
 > 為什麼先裝 `youtube-transcript-api`：markitdown 的某些 extras 在解析依賴時，先把
 > 這個套件裝好可以避開一個安裝順序的小麻煩。兩行指令都跑完、沒有紅字報錯即可。
