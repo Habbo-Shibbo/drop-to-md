@@ -26,7 +26,7 @@ if [ -x "$VENV_MARKITDOWN" ]; then
   ver="$("$VENV_MARKITDOWN" --version 2>&1)"
   check "venv markitdown" 1 "$ver"
 else
-  check "venv markitdown" 0 "not found at $VENV_MARKITDOWN — 先跑 python3 -m venv venv && venv/bin/pip install '~/markitdown/packages/markitdown[all]'"
+  check "venv markitdown" 0 "not found at $VENV_MARKITDOWN — 詳見 README.md「安裝指南」"
 fi
 
 # 2. yt-dlp

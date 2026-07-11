@@ -41,6 +41,8 @@ CONFIG_PATH = ROOT / "config.json"
 UPLOADS_DIR = ROOT / "uploads"
 OUTPUTS_DIR = ROOT / "outputs"
 WORK_DIR = ROOT / "work"
+MARKITDOWN_SRC = Path.home() / "markitdown"
+VENV_PIP = ROOT / "venv" / "bin" / "pip"
 
 DEFAULT_CONFIG = {
     "engine": "claude",          # claude | codex
@@ -82,6 +84,85 @@ def pick_file():
     if proc.returncode != 0:
         return []
     return [line for line in proc.stdout.splitlines() if line.strip()]
+
+
+def _git(args, timeout=20):
+    """在 ~/markitdown 跑 git 指令，回 CompletedProcess；找不到目錄則丟 FileNotFoundError。"""
+    if not MARKITDOWN_SRC.is_dir():
+        raise FileNotFoundError(f"找不到 {MARKITDOWN_SRC}")
+    return subprocess.run(
+        ["git", "-C", str(MARKITDOWN_SRC)] + args,
+        capture_output=True, text=True, timeout=timeout,
+    )
+
+
+def check_markitdown_updates():
+    """git fetch 後比對 HEAD 與上游；離線／逾時／找不到目錄一律靜默回 behind:false。"""
+    try:
+        cur = _git(["rev-parse", "HEAD"], timeout=10)
+        if cur.returncode != 0:
+            return {"markitdownBehind": False, "currentHash": None}
+        current_hash = cur.stdout.strip()
+
+        fetch = _git(["fetch", "--quiet"], timeout=15)
+        if fetch.returncode != 0:
+            # 離線或網路異常：靜默跳過，不當錯誤
+            return {"markitdownBehind": False, "currentHash": current_hash}
+
+        branch = _git(["rev-parse", "--abbrev-ref", "HEAD"], timeout=10)
+        branch_name = branch.stdout.strip() if branch.returncode == 0 else "HEAD"
+        upstream = _git(["rev-parse", f"origin/{branch_name}"], timeout=10)
+        if upstream.returncode != 0:
+            return {"markitdownBehind": False, "currentHash": current_hash}
+        upstream_hash = upstream.stdout.strip()
+
+        behind = current_hash != upstream_hash
+        return {"markitdownBehind": behind, "currentHash": current_hash, "upstreamHash": upstream_hash}
+    except (FileNotFoundError, subprocess.TimeoutExpired, Exception):
+        return {"markitdownBehind": False, "currentHash": None}
+
+
+def reinstall_markitdown_venv():
+    """把 venv 裡的 markitdown 從 ~/markitdown 原始碼重裝（pip install -e 風格的路徑安裝）。"""
+    extra = "[pptx,docx,xlsx,xls,pdf,outlook,audio-transcription]"
+    pkg_path = str(MARKITDOWN_SRC / "packages" / "markitdown") + extra
+    proc = subprocess.run(
+        [str(VENV_PIP), "install", "--upgrade", pkg_path],
+        capture_output=True, text=True, timeout=300,
+    )
+    return proc.returncode == 0, (proc.stdout or "") + (proc.stderr or "")
+
+
+def update_markitdown(rollback_to=None):
+    """更新前記舊 hash；git pull（或 checkout <hash> 回滾）＋ venv 重裝。"""
+    cur = _git(["rev-parse", "HEAD"], timeout=10)
+    old_hash = cur.stdout.strip() if cur.returncode == 0 else None
+
+    if rollback_to:
+        co = _git(["checkout", rollback_to], timeout=20)
+        if co.returncode != 0:
+            raise RuntimeError(f"git checkout 失敗：{co.stderr}")
+    else:
+        # 回滾後 HEAD 是 detached（checkout <hash>），直接 pull 會死在
+        # 「not currently on a branch」——先回主分支再拉
+        head = _git(["symbolic-ref", "--quiet", "HEAD"], timeout=10)
+        if head.returncode != 0:
+            branch = _git(["rev-parse", "--abbrev-ref", "origin/HEAD"], timeout=10)
+            default = branch.stdout.strip().split("/")[-1] if branch.returncode == 0 else "main"
+            co = _git(["checkout", default], timeout=20)
+            if co.returncode != 0:
+                raise RuntimeError(f"git checkout {default} 失敗：{co.stderr}")
+        pull = _git(["pull", "--ff-only"], timeout=30)
+        if pull.returncode != 0:
+            raise RuntimeError(f"git pull 失敗：{pull.stderr}")
+
+    ok, log = reinstall_markitdown_venv()
+    if not ok:
+        raise RuntimeError(f"venv 重裝失敗：{log[-2000:]}")
+
+    new_cur = _git(["rev-parse", "HEAD"], timeout=10)
+    new_hash = new_cur.stdout.strip() if new_cur.returncode == 0 else None
+    return {"ok": True, "oldHash": old_hash, "newHash": new_hash}
 
 
 def safe_stem(name):
@@ -168,9 +249,8 @@ class Handler(BaseHTTPRequestHandler):
             if not fp.exists():
                 return self._send(404, {"error": "not found"})
             return self._send(200, {"name": name, "content": fp.read_text(encoding="utf-8")})
-        # --- Phase 3+ placeholders ---
-        if path in ("/api/check-updates",):
-            return self._send(501, {"error": "not implemented yet (Phase 7)"})
+        if path == "/api/check-updates":
+            return self._send(200, check_markitdown_updates())
         return self._send(404, {"error": "not found"})
 
     def _serve_static(self, path, root):
@@ -297,11 +377,11 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return self._send(200, {"content": content})
 
-            # --- Phase 7+ placeholders ---
-            if path in (
-                "/api/update-markitdown",
-            ):
-                return self._send(501, {"error": "not implemented yet (later phase)"})
+            if path == "/api/update-markitdown":
+                b = self._body_json()
+                rollback_to = (b.get("rollbackTo") or "").strip() or None
+                result = update_markitdown(rollback_to=rollback_to)
+                return self._send(200, result)
 
             return self._send(404, {"error": "not found"})
         except Exception as e:
