@@ -73,14 +73,14 @@ def transcribe_and_segment(audio_path: Path, work_dir: Path, cfg: dict,
 
 
 def convert_audio_file(src: Path, outputs_dir: Path, work_dir: Path, cfg: dict) -> dict:
-    """功能 D 主流程：本地錄音檔／影片檔 → whisper → segment → 存 outputs/<stem>.md。"""
+    """功能 D 主流程：本地錄音檔／影片檔 → whisper → segment → 存 outputs/<stem>.transcript.md。"""
     outputs_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
 
     plain_text, segmented_text = transcribe_and_segment(src, work_dir, cfg)
 
     stem = src.stem
-    out_path = outputs_dir / f"{stem}.md"
+    out_path = outputs_dir / f"{stem}.transcript.md"
     content = f"# {stem}\n\n來源：本機音檔／影片轉錄（Whisper）\n\n## 逐字稿\n\n{segmented_text}\n"
     out_path.write_text(content, encoding="utf-8")
 

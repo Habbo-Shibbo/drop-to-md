@@ -16,6 +16,24 @@ from urllib.parse import urlparse
 
 from converters.file_convert import convert_file, AUDIO_VIDEO_EXTS  # noqa: F401 (exts re-export)
 from converters.youtube import probe as youtube_probe, convert as youtube_convert
+from converters.audio import convert_audio_file
+from converters.summarize import run_prompt_to_file
+
+TONE_INSTRUCTIONS = {
+    "formal": "正式（書面語，適合存檔）：用完整書面句子，避免口語詞，適合直接存檔或轉發。",
+    "casual": "隨和（像跟同事聊天）：可以用「你」，語氣輕鬆自然，像口頭跟同事講重點。",
+    "concise": "精簡俐落（最短句、多條列）：盡量用條列式，句子越短越好，零修飾詞。",
+    "persuasive": "說服．行銷：強調價值主張與利益點，語氣要有畫面感、能打動人。",
+    "neutral": "中立客觀（記者式）：只陳述事實與數據，不帶主觀評論，語氣中立。",
+}
+
+AUDIENCE_INSTRUCTIONS = {
+    "exec": "決策主管：只要結論、影響、建議行動，開頭第一句就講結論，細節放後面。",
+    "tech": "技術實作者：關注方法、限制、實作上的坑，可以用術語。",
+    "sales": "業務．客戶溝通：關注賣點與可以對客戶講的話術，避免內部術語。",
+    "finance": "財務．營運：關注數字、成本效益、對營運的影響。",
+    "layperson": "完全外行：用白話與生活化比喻解釋，遇到術語要隨手解釋一下是什麼意思。",
+}
 
 ROOT = Path(__file__).resolve().parent
 PORT = 8771
@@ -67,7 +85,9 @@ def pick_file():
 
 
 def safe_stem(name):
-    base = re.sub(r"[\\/:*?\"<>|]+", "", Path(name).stem).strip()
+    """清掉檔名不安全字元，不用 Path().stem（會在第一個句點截斷，對
+    <名>.transcript 或 <名>-summary-40pct 這類含句點/連字號的檔名會誤砍)。"""
+    base = re.sub(r"[\\/:*?\"<>|]+", "", str(name)).strip()
     return base or "untitled"
 
 
@@ -225,10 +245,60 @@ class Handler(BaseHTTPRequestHandler):
                     "output": (proc.stdout or "") + (proc.stderr or ""),
                 })
 
-            # --- Phase 4+ placeholders ---
+            if path == "/api/audio/convert":
+                b = self._body_json()
+                src = Path(b["path"]).expanduser()
+                if not src.is_file():
+                    return self._send(400, {"error": f"找不到檔案：{src}"})
+                cfg = load_config()
+                result = convert_audio_file(src, OUTPUTS_DIR, WORK_DIR, cfg)
+                return self._send(200, result)
+
+            if path == "/api/summarize":
+                b = self._body_json()
+                source_md = (b.get("sourceMd") or "").strip()
+                if not source_md:
+                    return self._send(400, {"error": "缺少 sourceMd（來源檔名）"})
+                length_pct = int(b.get("lengthPct") or 40)
+                tone_key = b.get("tone") or "formal"
+                audience_key = b.get("audience") or "exec"
+                audience_custom = (b.get("audienceCustom") or "").strip()
+
+                src_path = OUTPUTS_DIR / Path(source_md).name
+                if not src_path.is_file():
+                    return self._send(400, {"error": f"找不到來源檔：{source_md}"})
+                source_text = src_path.read_text(encoding="utf-8")
+                source_char_count = len(re.sub(r"\s", "", source_text))
+                target_char_count = max(1, round(source_char_count * length_pct / 100))
+
+                tone_instruction = TONE_INSTRUCTIONS.get(tone_key, TONE_INSTRUCTIONS["formal"])
+                if audience_key == "custom" and audience_custom:
+                    audience_instruction = audience_custom
+                else:
+                    audience_instruction = AUDIENCE_INSTRUCTIONS.get(audience_key, AUDIENCE_INSTRUCTIONS["exec"])
+
+                input_path = WORK_DIR / "summarize-input.txt"
+                WORK_DIR.mkdir(parents=True, exist_ok=True)
+                input_path.write_text(source_text, encoding="utf-8")
+
+                output_rel = "work/summary-output.md"
+                cfg = load_config()
+                params = {
+                    "source_path": str(input_path.relative_to(ROOT)),
+                    "source_char_count": source_char_count,
+                    "length_pct": length_pct,
+                    "target_char_count": target_char_count,
+                    "tone_instruction": tone_instruction,
+                    "audience_instruction": audience_instruction,
+                    "output_path": output_rel,
+                }
+                content = run_prompt_to_file(
+                    "general_summary.txt", params, output_rel, cfg, source_char_count
+                )
+                return self._send(200, {"content": content})
+
+            # --- Phase 7+ placeholders ---
             if path in (
-                "/api/audio/convert",
-                "/api/summarize",
                 "/api/update-markitdown",
             ):
                 return self._send(501, {"error": "not implemented yet (later phase)"})
