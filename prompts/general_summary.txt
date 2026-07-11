@@ -2,7 +2,9 @@
 
 1. 用 Read 工具讀原文：{source_path}
 2. 原文約 {source_char_count} 字，目標摘要長度約 {length_pct}%（即約 {target_char_count} 字，
-   可有 ±20% 彈性）。
+   可有 ±20% 彈性）。**長度下限是硬規定：寫完後自己估一下字數，若不足
+   {target_char_count} 字的八成，回頭把重要細節補回去再交**——寧可多保留原文內容，
+   不要過度精簡。
 3. 語氣：{tone_instruction}
 4. 讀者角色：{audience_instruction}
    （請依這個讀者角色最關心的重點，決定哪些內容該保留、該省略、該怎麼組織呈現順序）
