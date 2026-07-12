@@ -97,10 +97,35 @@
   .status-msg { font-size:0.9rem; color:var(--muted); margin-top:8px; white-space:pre-wrap; }
   .status-msg.err { color:#c0392b; }
 
+  /* ---- 文件選擇器（Phase 9） ---- */
+  .doc-picker-row { display:flex; gap:10px; align-items:center; margin-bottom:14px; flex-wrap:wrap; }
+  .doc-picker-row label { font-size:0.95rem; color:var(--muted); white-space:nowrap; }
+  .doc-picker { flex:1; min-width:180px; font-size:1rem; padding:9px 12px; border:1px solid var(--line);
+                border-radius:8px; background:#fff; color:var(--ink); }
+  .doc-kind-tag { display:inline-block; border-radius:5px; padding:1px 7px; font-size:0.78rem; font-weight:600;
+                  margin-left:8px; vertical-align:1px; }
+  .doc-kind-tag.source { background:#eaf0fb; color:#2d4f8a; }
+  .doc-kind-tag.summary { background:#fdf0d0; color:#8a5a00; }
+  .doc-kind-tag.edit { background:#e1f0e1; color:#1e6b1e; }
+
+  /* ---- 存檔後回饋列（Phase 9） ---- */
+  .save-feedback { display:none; align-items:center; gap:10px; flex-wrap:wrap; margin-top:10px;
+                    padding:10px 14px; background:#eef1f8; border-radius:10px; font-size:0.9rem; }
+  .save-feedback.show { display:flex; }
+  .save-feedback .path { color:var(--ink); font-family:ui-monospace,Menlo,monospace; font-size:0.85rem;
+                          overflow-wrap:anywhere; }
+  .save-feedback button { font-size:0.85rem; padding:6px 12px; border-radius:6px; border:1px solid var(--line);
+                           background:#fff; color:var(--accent); cursor:pointer; }
+
+  /* 存檔按鈕：檔名過長截尾 */
+  .save-row .btn { max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
   /* ---- 右欄 Trace 對照（ed-grid，比照 talk-to-minutes build_viewer.py:202-224） ---- */
   .ed-grid { display:grid; grid-template-columns:1fr 1fr; gap:0; border:1px solid var(--line);
              border-radius:10px; overflow:hidden; margin-top:2px; }
+  /* trace 關：左側原文對照欄整個消失（display:none），只留編輯欄佔滿全寬 */
   .ed-grid.off { display:block; }
+  .ed-grid.off #ed-col-source { display:none; }
   .ed-col { padding:12px 14px; min-width:0; background:#fff; }
   .ed-col + .ed-col { border-left:1px solid var(--line); background:#faf9f6; }
   .ed-label { font-size:0.82rem; color:var(--muted); margin-bottom:8px; }
@@ -112,7 +137,7 @@
   #edit-area { width:100%; height:52vh; font-size:0.95rem; line-height:1.8;
                font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
                border:none; border-radius:0; padding:12px 14px; resize:none; }
-  .ed-grid.off #edit-area { height:60vh; border:1px solid var(--line); border-radius:10px; }
+  .ed-grid.off #edit-area { height:66vh; border:none; border-radius:0; }
   .ed-col #edit-area { padding:0; }
 
   /* ---- 技術棧更新徽章 ---- */
@@ -263,6 +288,10 @@
   <!-- 中欄：MD 閱讀 -->
   <div class="col col-mid">
     <h2 class="col-title">預覽</h2>
+    <div class="doc-picker-row" id="mid-picker-row" style="display:none;">
+      <label for="mid-doc-select">顯示文件</label>
+      <select class="doc-picker" id="mid-doc-select"></select>
+    </div>
     <div class="meta-bar" id="meta-bar" style="display:none;">
       <span id="meta-filename"></span>
       <span id="meta-source"></span>
@@ -276,13 +305,21 @@
   <!-- 右欄：編輯（diff trace） -->
   <div class="col col-right">
     <h2 class="col-title">編輯</h2>
+    <div class="doc-picker-row" id="right-picker-row" style="display:none;">
+      <label for="right-doc-select">編輯對象</label>
+      <select class="doc-picker" id="right-doc-select"></select>
+    </div>
     <div class="edit-toolbar">
       <button class="btn small secondary" id="trace-toggle">Trace 對照：開</button>
       <span class="wc" id="edit-wc">0 字</span>
     </div>
+    <div class="doc-picker-row" id="trace-picker-row" style="display:none;">
+      <label for="trace-base-select">對照底本</label>
+      <select class="doc-picker" id="trace-base-select"></select>
+    </div>
     <div class="ed-grid" id="ed-grid">
-      <div class="ed-col">
-        <div class="ed-label">原文（唯讀）</div>
+      <div class="ed-col" id="ed-col-source">
+        <div class="ed-label" id="ed-label-source">原文（唯讀）</div>
         <div id="diff-view"></div>
       </div>
       <div class="ed-col">
@@ -291,11 +328,15 @@
       </div>
     </div>
     <div class="save-row">
-      <button class="btn secondary" id="save-main-btn">存為 &lt;原檔名&gt;.md（覆寫）</button>
-      <button class="btn" id="save-edit-btn">存為 &lt;原檔名&gt;.edit.md</button>
-      <button class="btn secondary" id="save-summary-btn" style="display:none;">存為摘要檔</button>
+      <button class="btn secondary" id="save-main-btn">存檔</button>
+      <button class="btn" id="save-edit-btn">存檔</button>
     </div>
     <div class="status-msg" id="save-status"></div>
+    <div class="save-feedback" id="save-feedback">
+      <span class="path" id="save-feedback-path"></span>
+      <button id="save-feedback-open">開啟檔案</button>
+      <button id="save-feedback-reveal">在 Finder 顯示</button>
+    </div>
   </div>
 </div>
 
@@ -314,16 +355,146 @@
 <script src="/lib/diff.js"></script>
 <script>
 const STATE = {
-  currentInput: null,   // { path, name }
-  currentMd: "",
-  editContent: "",
+  docs: [],              // { id, kind: "source"|"summary"|"edit", label, filename, content, sourceLabel, meta, savedPath }
+  midDocId: null,        // 中欄目前顯示的文件 id
+  rightDocId: null,      // 右欄目前編輯的文件 id
+  traceBaseId: null,     // trace 對照底本的文件 id（預設＝右欄文件本身）
+  rightBaselineContent: "", // 右欄載入當下的內容，用來判斷 dirty
   editTraceOn: true,
   summaryPanel: {},
   config: null,
   lastSummaryPct: null,
-  isSummaryResult: false,
   markitdownOldHash: null,
+  docSeq: 0,
 };
+
+// ---------- 文件註冊表 ----------
+function addDoc(doc) {
+  const id = "d" + (++STATE.docSeq);
+  const full = Object.assign({ id, meta: null, savedPath: null }, doc);
+  STATE.docs.push(full);
+  return id;
+}
+
+function getDoc(id) {
+  return STATE.docs.find(d => d.id === id) || null;
+}
+
+function docOptionLabel(doc) {
+  const kindTxt = doc.kind === "source" ? "來源" : doc.kind === "summary" ? "摘要" : "編輯稿";
+  return "[" + kindTxt + "] " + doc.label;
+}
+
+function fillSelect(selectEl, selectedId) {
+  selectEl.innerHTML = "";
+  for (const doc of STATE.docs) {
+    const opt = document.createElement("option");
+    opt.value = doc.id;
+    opt.textContent = docOptionLabel(doc);
+    if (doc.id === selectedId) opt.selected = true;
+    selectEl.appendChild(opt);
+  }
+}
+
+function refreshDocSelectors() {
+  const midRow = document.getElementById("mid-picker-row");
+  const rightRow = document.getElementById("right-picker-row");
+  const traceRow = document.getElementById("trace-picker-row");
+  const has = STATE.docs.length > 0;
+  midRow.style.display = has ? "flex" : "none";
+  rightRow.style.display = has ? "flex" : "none";
+  traceRow.style.display = (has && STATE.editTraceOn) ? "flex" : "none";
+  fillSelect(document.getElementById("mid-doc-select"), STATE.midDocId);
+  fillSelect(document.getElementById("right-doc-select"), STATE.rightDocId);
+  fillSelect(document.getElementById("trace-base-select"), STATE.traceBaseId);
+}
+
+// ---------- 中欄：顯示文件 ----------
+function selectMidDoc(id) {
+  const doc = getDoc(id);
+  if (!doc) return;
+  STATE.midDocId = id;
+  renderMd(doc.content);
+
+  const bar = document.getElementById("meta-bar");
+  bar.style.display = "flex";
+  document.getElementById("meta-filename").textContent = "檔名：" + doc.filename;
+  document.getElementById("meta-source").textContent = "來源：" + (doc.sourceLabel || "本機檔案轉換");
+  const ocrEl = document.getElementById("meta-ocr");
+  ocrEl.style.display = (doc.meta && doc.meta.usedOcr) ? "inline-block" : "none";
+
+  refreshDocSelectors();
+}
+
+document.getElementById("mid-doc-select").addEventListener("change", e => {
+  selectMidDoc(e.target.value);
+});
+
+// ---------- 右欄：編輯對象 ----------
+function isRightDirty() {
+  return document.getElementById("edit-area").value !== STATE.rightBaselineContent;
+}
+
+function selectRightDoc(id, opts) {
+  opts = opts || {};
+  if (!opts.force && STATE.rightDocId && isRightDirty()) {
+    const ok = confirm("目前編輯內容尚未存檔，切換文件會遺失未存的修改。確定要切換嗎？");
+    if (!ok) {
+      // 還原選單顯示，不切換
+      document.getElementById("right-doc-select").value = STATE.rightDocId;
+      return;
+    }
+  }
+  const doc = getDoc(id);
+  if (!doc) return;
+  STATE.rightDocId = id;
+  STATE.rightBaselineContent = doc.content;
+  document.getElementById("edit-area").value = doc.content;
+  updateWordCount();
+
+  // trace 底本預設＝目前編輯文件本身
+  STATE.traceBaseId = id;
+
+  updateSaveButtonLabels();
+  renderTraceDiff();
+  refreshDocSelectors();
+}
+
+document.getElementById("right-doc-select").addEventListener("change", e => {
+  selectRightDoc(e.target.value);
+});
+
+document.getElementById("trace-base-select").addEventListener("change", e => {
+  STATE.traceBaseId = e.target.value;
+  renderTraceDiff();
+});
+
+// ---------- 存檔按鈕：動態真實檔名 ----------
+function truncateLabel(s, max) {
+  max = max || 26;
+  return s.length > max ? s.slice(0, max - 1) + "…" : s;
+}
+
+function updateSaveButtonLabels() {
+  const doc = getDoc(STATE.rightDocId);
+  const mainBtn = document.getElementById("save-main-btn");
+  const editBtn = document.getElementById("save-edit-btn");
+  if (!doc) {
+    mainBtn.textContent = "存檔";
+    mainBtn.title = "";
+    editBtn.textContent = "存檔";
+    editBtn.title = "";
+    return;
+  }
+  const mainName = doc.filename + ".md";
+  const editName = doc.filename + ".edit.md";
+  const mainFull = "存為 " + mainName + "（覆寫）";
+  const editFull = "存為 " + editName;
+  mainBtn.textContent = truncateLabel(mainFull);
+  mainBtn.title = mainFull;
+  editBtn.textContent = truncateLabel(editFull);
+  editBtn.title = editFull;
+}
 
 const AUDIO_VIDEO_EXTS = new Set([
   "mp3", "m4a", "wav", "aac", "flac", "ogg",
@@ -390,22 +561,20 @@ function renderMd(mdText) {
   document.getElementById("md-render").innerHTML = html;
 }
 
-function loadResultIntoUI(name, content, meta, sourceLabel) {
-  STATE.currentMd = content;
-  STATE.editContent = content;
-  renderMd(content);
-  document.getElementById("edit-area").value = content;
-  updateWordCount();
-  renderTraceDiff();
+// 轉檔／YouTube／音檔結果 → 註冊為 source 文件，加入列表、自動切到它（中欄＋右欄）
+function loadSourceResultIntoUI(name, content, meta, sourceLabel) {
+  const filename = name.replace(/\.md$/, "");
+  const id = addDoc({
+    kind: "source",
+    label: filename,
+    filename,
+    content,
+    sourceLabel: sourceLabel || "本機檔案轉換",
+    meta: meta || null,
+  });
+  selectMidDoc(id);
+  selectRightDoc(id, { force: true });
 
-  const bar = document.getElementById("meta-bar");
-  bar.style.display = "flex";
-  document.getElementById("meta-filename").textContent = "檔名：" + name;
-  document.getElementById("meta-source").textContent = "來源：" + (sourceLabel || "本機檔案轉換");
-  const ocrEl = document.getElementById("meta-ocr");
-  ocrEl.style.display = (meta && meta.usedOcr) ? "inline-block" : "none";
-
-  document.getElementById("save-summary-btn").style.display = "none";
   document.getElementById("summary-panel").classList.remove("disabled");
   document.getElementById("sum-go").disabled = false;
 }
@@ -421,11 +590,14 @@ function renderTraceDiff() {
   if (!STATE.editTraceOn) return;
   const view = document.getElementById("diff-view");
   if (!view) return;
-  const base = STATE.currentMd || "";
+  const baseDoc = getDoc(STATE.traceBaseId);
+  const base = baseDoc ? baseDoc.content : "";
   const cur = document.getElementById("edit-area").value;
   if (!base && !cur) { view.innerHTML = ""; return; }
   const { html } = window.DropDiff.renderDiff(base, cur);
   view.innerHTML = html;
+  const baseLabel = document.getElementById("ed-label-source");
+  if (baseLabel) baseLabel.textContent = (baseDoc ? baseDoc.label : "原文") + "（唯讀對照底本）";
 }
 
 function setTraceMode(on) {
@@ -434,6 +606,7 @@ function setTraceMode(on) {
   const btn = document.getElementById("trace-toggle");
   grid.classList.toggle("off", !on);
   btn.textContent = "Trace 對照：" + (on ? "開" : "關");
+  refreshDocSelectors();
   if (on) renderTraceDiff();
 }
 
@@ -454,9 +627,7 @@ async function convertPath(path, displayName) {
       body: JSON.stringify({ path }),
     });
     bar.done();
-    STATE.currentInput = { path, name: displayName || r.outputMd };
-    STATE.isSummaryResult = false;
-    loadResultIntoUI(r.outputMd, r.content, r.meta, isAV ? "本機音檔／影片轉錄（Whisper）" : undefined);
+    loadSourceResultIntoUI(r.outputMd, r.content, r.meta, isAV ? "本機音檔／影片轉錄（Whisper）" : undefined);
     setStatus("convert-status", "完成：" + r.outputMd + (r.meta && r.meta.usedOcr ? "（已用 OCR）" : ""));
   } catch (e) {
     bar.fail("轉換失敗：" + e.message);
@@ -568,8 +739,7 @@ async function ytConvert(mode) {
       body: JSON.stringify({ url: YT.url, mode, useWhisper: YT.useWhisper }),
     });
     bar.done();
-    STATE.currentInput = { path: null, name: r.outputMd };
-    loadResultIntoUI(r.outputMd, r.content, r.meta,
+    loadSourceResultIntoUI(r.outputMd, r.content, r.meta,
       YT_SOURCE_LABEL[(r.meta && r.meta.source) || ""] || "YouTube");
     setStatus("yt-status", "完成：" + r.outputMd);
   } catch (e) {
@@ -594,7 +764,8 @@ document.getElementById("yt-update-btn").addEventListener("click", async () => {
 
 // ---------- 摘要面板 ----------
 function currentSourceCharCount() {
-  return (STATE.currentMd || "").replace(/\s/g, "").length;
+  const doc = getDoc(STATE.midDocId);
+  return doc ? doc.content.replace(/\s/g, "").length : 0;
 }
 
 function updateSummaryTargetLabel() {
@@ -611,11 +782,16 @@ document.getElementById("sum-audience").addEventListener("change", e => {
 });
 
 document.getElementById("sum-go").addEventListener("click", async () => {
-  if (!STATE.currentInput || !STATE.currentMd) {
+  const srcDoc = getDoc(STATE.midDocId);
+  if (!srcDoc) {
     setStatus("sum-status", "還沒有可摘要的內容。", true);
     return;
   }
-  const sourceMd = STATE.currentInput.name;
+  if (srcDoc.kind === "summary" && !srcDoc.savedPath) {
+    setStatus("sum-status", "這份摘要還沒存檔——先在右欄存檔，才能對它再做摘要。", true);
+    return;
+  }
+  const sourceMd = srcDoc.filename + ".md";
   const lengthPct = document.getElementById("sum-length").value;
   const tone = document.getElementById("sum-tone").value;
   const audienceSel = document.getElementById("sum-audience").value;
@@ -639,35 +815,25 @@ document.getElementById("sum-go").addEventListener("click", async () => {
       }),
     });
     bar.done();
-    document.getElementById("edit-area").value = r.content;
-    STATE.editContent = r.content;
-    updateWordCount();
-    STATE.isSummaryResult = true;
     STATE.lastSummaryPct = lengthPct;
-    document.getElementById("save-summary-btn").style.display = "inline-block";
-    setStatus("sum-status", "摘要已產生，填入右欄編輯區，可再調整後存檔。");
+    const toneTxt = document.getElementById("sum-tone").selectedOptions[0].textContent;
+    const audTxt = audienceSel === "custom"
+      ? audienceCustom
+      : document.getElementById("sum-audience").selectedOptions[0].textContent;
+    const sumId = addDoc({
+      kind: "summary",
+      label: srcDoc.label + " · " + lengthPct + "% · " + toneTxt + " · " + audTxt,
+      filename: srcDoc.filename + "-summary-" + lengthPct + "pct",
+      content: r.content,
+      sourceLabel: "AI 摘要（" + lengthPct + "%／" + toneTxt + "／" + audTxt + "）",
+      params: { lengthPct, tone, audience: audTxt },
+    });
+    selectMidDoc(sumId);
+    setStatus("sum-status", "摘要已產生，顯示於中欄。要修改可在右欄「編輯對象」選它。");
   } catch (e) {
     bar.fail("摘要失敗：" + e.message);
   } finally {
     btn.disabled = false;
-  }
-});
-
-document.getElementById("save-summary-btn").addEventListener("click", async () => {
-  if (!STATE.currentInput) { setStatus("save-status", "還沒有來源檔。", true); return; }
-  const content = document.getElementById("edit-area").value;
-  const baseName = STATE.currentInput.name.replace(/\.md$/, "");
-  const pct = STATE.lastSummaryPct || document.getElementById("sum-length").value;
-  const filename = baseName + "-summary-" + pct + "pct";
-  try {
-    const r = await fetchJson("/api/save", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ filename, content, variant: "main" }),
-    });
-    setStatus("save-status", "已存摘要檔：" + r.saved);
-  } catch (e) {
-    setStatus("save-status", "存檔失敗：" + e.message, true);
   }
 });
 
@@ -678,27 +844,52 @@ document.getElementById("edit-area").addEventListener("input", () => {
 });
 
 document.getElementById("save-main-btn").addEventListener("click", async () => {
-  if (!STATE.currentInput) { setStatus("save-status", "還沒有轉換結果可存。", true); return; }
-  if (!confirm("確定要覆寫 " + STATE.currentInput.name + " 嗎？")) return;
+  const doc = getDoc(STATE.rightDocId);
+  if (!doc) { setStatus("save-status", "還沒有轉換結果可存。", true); return; }
+  if (!confirm("確定要覆寫 " + doc.filename + ".md 嗎？")) return;
   await doSave("main");
 });
 document.getElementById("save-edit-btn").addEventListener("click", () => doSave("edit"));
 
 async function doSave(variant) {
-  if (!STATE.currentInput) { setStatus("save-status", "還沒有轉換結果可存。", true); return; }
+  const doc = getDoc(STATE.rightDocId);
+  if (!doc) { setStatus("save-status", "還沒有轉換結果可存。", true); return; }
   const content = document.getElementById("edit-area").value;
-  const filename = STATE.currentInput.name.replace(/\.md$/, "");
   try {
     const r = await fetchJson("/api/save", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ filename, content, variant }),
+      body: JSON.stringify({ filename: doc.filename, content, variant }),
     });
+    if (variant === "main") {
+      doc.content = content;
+      doc.savedPath = r.saved;
+      STATE.rightBaselineContent = content;
+      if (STATE.midDocId === doc.id) renderMd(content);
+    }
+    STATE.lastSavedName = r.saved;
     setStatus("save-status", "已存檔：" + r.saved);
+    document.getElementById("save-feedback-path").textContent = "outputs/" + r.saved;
+    document.getElementById("save-feedback").classList.add("show");
   } catch (e) {
     setStatus("save-status", "存檔失敗：" + e.message, true);
   }
 }
+
+async function revealSaved(mode) {
+  if (!STATE.lastSavedName) return;
+  try {
+    await fetchJson("/api/reveal", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: STATE.lastSavedName, mode }),
+    });
+  } catch (e) {
+    setStatus("save-status", "開啟失敗：" + e.message, true);
+  }
+}
+document.getElementById("save-feedback-open").addEventListener("click", () => revealSaved("open"));
+document.getElementById("save-feedback-reveal").addEventListener("click", () => revealSaved("reveal"));
 
 // ---------- markitdown 更新徽章 ----------
 async function checkMarkitdownUpdates() {

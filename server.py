@@ -292,7 +292,11 @@ class Handler(BaseHTTPRequestHandler):
                 out_path = OUTPUTS_DIR / f"{filename}{suffix}"
                 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
                 out_path.write_text(b.get("content", ""), encoding="utf-8")
-                return self._send(200, {"ok": True, "saved": out_path.name})
+                return self._send(200, {
+                    "ok": True,
+                    "saved": out_path.name,
+                    "path": f"outputs/{out_path.name}",
+                })
 
             if path == "/api/youtube/probe":
                 b = self._body_json()
@@ -382,6 +386,29 @@ class Handler(BaseHTTPRequestHandler):
                 rollback_to = (b.get("rollbackTo") or "").strip() or None
                 result = update_markitdown(rollback_to=rollback_to)
                 return self._send(200, result)
+
+            if path == "/api/reveal":
+                b = self._body_json()
+                raw_path = (b.get("path") or "").strip()
+                mode = b.get("mode", "reveal")
+                if not raw_path:
+                    return self._send(400, {"error": "缺少 path"})
+                if mode not in ("open", "reveal"):
+                    return self._send(400, {"error": "mode 必須是 open 或 reveal"})
+                outputs_resolved = OUTPUTS_DIR.resolve()
+                target = Path(raw_path).expanduser()
+                if not target.is_absolute():
+                    target = OUTPUTS_DIR / target
+                target = target.resolve()
+                if outputs_resolved != target and outputs_resolved not in target.parents:
+                    return self._send(403, {"error": "路徑必須在 outputs/ 目錄內"})
+                if not target.exists():
+                    return self._send(404, {"error": f"檔案不存在：{target}"})
+                cmd = ["open", "-R", str(target)] if mode == "reveal" else ["open", str(target)]
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+                if proc.returncode != 0:
+                    return self._send(500, {"error": proc.stderr or "open 指令失敗"})
+                return self._send(200, {"ok": True})
 
             return self._send(404, {"error": "not found"})
         except Exception as e:
