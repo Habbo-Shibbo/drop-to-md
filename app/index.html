@@ -1069,21 +1069,49 @@ function docYoutubeUrl(doc) {
   return m ? m[1] : null;
 }
 
+// markdown 表格 → FB 可讀的條列（貼上去只會是一堆 | 符號，這裡拆成「欄名：值」）
+function tablesToLines(md) {
+  const lines = md.split("\n");
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const isRow = (s) => /^\s*\|.*\|\s*$/.test(s);
+    const isSep = (s) => /^\s*\|[\s:|-]+\|\s*$/.test(s);
+    if (isRow(lines[i]) && i + 1 < lines.length && isSep(lines[i + 1])) {
+      const cells = (s) => s.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+      const heads = cells(lines[i]);
+      i += 2;
+      while (i < lines.length && isRow(lines[i])) {
+        const vals = cells(lines[i]);
+        out.push("▪ " + vals[0]);
+        for (let c = 1; c < vals.length; c++) {
+          if (vals[c] && vals[c] !== "——") out.push("　" + (heads[c] || "") + "：" + vals[c]);
+        }
+        out.push("");
+        i++;
+      }
+      i--;
+      continue;
+    }
+    out.push(lines[i]);
+  }
+  return out.join("\n");
+}
+
 function mdToPlain(md) {
   // FB／IG 不認 markdown，中文也沒有 Unicode 粗體——改用社群可讀的排版慣例：
-  // H1 保留純文字、H2→【標題】、H3→「▪ 標題」、分隔線移除
-  return md
+  // H1 保留純文字、H2→【標題】、H3→「▪ 標題」、分隔線移除、表格拆成條列
+  return tablesToLines(md)
     .replace(/^\s*-{3,}\s*$/gm, "")         // --- 分隔線
-    .replace(/^###\s+(.*)$/gm, "▪ $1")      // H3
-    .replace(/^##\s+(.*)$/gm, "【$1】")      // H2
-    .replace(/^#\s+(.*)$/gm, "$1")          // H1
     .replace(/^#{4,6}\s*/gm, "")
     .replace(/\*\*([^*]+)\*\*/g, "$1")      // 粗體
     .replace(/\*([^*\n]+)\*/g, "$1")        // 斜體
     .replace(/`([^`]+)`/g, "$1")            // inline code
     .replace(/^[-*]\s+/gm, "• ")            // 清單符號
     .replace(/^>\s?/gm, "")                 // 引用
-    .replace(/\n{3,}/g, "\n\n")
+    .replace(/\n{3,}/g, "\n\n")             // 先把多餘空行壓平
+    .replace(/^###\s+(.*)$/gm, "▪ $1")      // H3
+    .replace(/^##\s+(.*)$/gm, "\n【$1】")    // H2：壓平後才墊空行，才不會又被吃掉
+    .replace(/^#\s+(.*)$/gm, "$1")          // H1（大標題本身在最開頭，不墊空行）
     .trim();
 }
 
