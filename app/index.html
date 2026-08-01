@@ -1070,8 +1070,14 @@ function docYoutubeUrl(doc) {
 }
 
 function mdToPlain(md) {
+  // FB／IG 不認 markdown，中文也沒有 Unicode 粗體——改用社群可讀的排版慣例：
+  // H1 保留純文字、H2→【標題】、H3→「▪ 標題」、分隔線移除
   return md
-    .replace(/^#{1,6}\s*/gm, "")            // 標題井字號
+    .replace(/^\s*-{3,}\s*$/gm, "")         // --- 分隔線
+    .replace(/^###\s+(.*)$/gm, "▪ $1")      // H3
+    .replace(/^##\s+(.*)$/gm, "【$1】")      // H2
+    .replace(/^#\s+(.*)$/gm, "$1")          // H1
+    .replace(/^#{4,6}\s*/gm, "")
     .replace(/\*\*([^*]+)\*\*/g, "$1")      // 粗體
     .replace(/\*([^*\n]+)\*/g, "$1")        // 斜體
     .replace(/`([^`]+)`/g, "$1")            // inline code
@@ -1088,7 +1094,7 @@ function docSourceLine(doc) {
   if (doc.meta && doc.meta.origin) return "來源：" + doc.meta.origin;
   const m = /^來源：(.+)$/m.exec(doc.content || "");
   if (m) return "來源：" + m[1].trim();
-  return "來源：" + doc.filename + "（" + (doc.sourceLabel || "本機檔案") + "）";
+  return "來源：" + doc.filename;
 }
 
 document.getElementById("copy-md-btn").addEventListener("click", async () => {
@@ -1130,6 +1136,17 @@ async function loadRecentOutputs() {
   } catch (e) {}
 }
 
+// 摘要檔（xxx-summary-40pct.md）內文通常沒有原始連結——回頭讀它的本體檔把 YouTube 連結挖出來
+async function originUrlOfSummaryFile(name) {
+  const base = name.replace(/-summary-\d+pct\.md$/, ".md");
+  if (base === name) return null;
+  try {
+    const r = await fetchJson("/api/outputs/" + encodeURIComponent(base));
+    const m = /(https:\/\/(?:www\.)?(?:youtube\.com|youtu\.be)\/[A-Za-z0-9_\-./?=&%#]+)/.exec(r.content || "");
+    return m ? m[1] : null;
+  } catch (e) { return null; }
+}
+
 async function openOutputFile(name) {
   // 已在列表裡就直接切換，不重複註冊
   const existing = STATE.docs.find(d => d.savedPath === name || d.filename + ".md" === name);
@@ -1138,13 +1155,14 @@ async function openOutputFile(name) {
     const r = await fetchJson("/api/outputs/" + encodeURIComponent(name));
     const filename = name.replace(/\.md$/, "");
     const isSummary = /\.summary(-\d+pct)?$|-summary-\d+pct$/.test(filename);
+    const inheritedUrl = isSummary ? await originUrlOfSummaryFile(name) : null;
     const id = addDoc({
       kind: isSummary ? "summary" : "source",
       label: filename,
       filename,
       content: r.content,
       sourceLabel: "既有產出（outputs/）",
-      meta: null,
+      meta: inheritedUrl ? { videoUrl: inheritedUrl } : null,
     });
     const doc = getDoc(id); doc.savedPath = name;
     selectMidDoc(id);
