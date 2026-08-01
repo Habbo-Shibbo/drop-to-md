@@ -72,11 +72,17 @@ def transcribe_and_segment(audio_path: Path, work_dir: Path, cfg: dict,
     return plain_text, segmented
 
 
-def convert_audio_file(src: Path, outputs_dir: Path, work_dir: Path, cfg: dict) -> dict:
-    """功能 D 主流程：本地錄音檔／影片檔 → whisper → segment → 存 outputs/<stem>.transcript.md。"""
+def convert_audio_file(src: Path, outputs_dir: Path, work_dir: Path, cfg: dict,
+                        phase_cb=None) -> dict:
+    """功能 D 主流程：本地錄音檔／影片檔 → whisper → segment → 存 outputs/<stem>.transcript.md。
+
+    phase_cb(str)：背景 job 進度回報用（Phase 10 async 化），可省略。
+    """
     outputs_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
 
+    if phase_cb:
+        phase_cb("Whisper 轉錄中")
     plain_text, segmented_text = transcribe_and_segment(src, work_dir, cfg)
 
     stem = src.stem

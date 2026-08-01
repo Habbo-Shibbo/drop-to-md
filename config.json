@@ -4,5 +4,6 @@
     "pdf_chars_per_page": 50,
     "image_chars": 20
   },
-  "sub_langs": "zh-TW,zh-Hant,zh,zh-Hans,zh-CN,en"
+  "sub_langs": "zh-TW,zh-Hant,zh,zh-Hans,zh-CN,en",
+  "ai_model": "haiku"
 }

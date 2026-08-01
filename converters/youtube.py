@@ -15,6 +15,7 @@ Pipeline:
 import json
 import re
 import subprocess
+import time
 from pathlib import Path
 
 from converters.summarize import run_prompt_to_file
@@ -230,15 +231,49 @@ def build_subtitle_text(cues: list) -> str:
     return "\n".join(lines)
 
 
+def _cjk_ratio(text: str) -> float:
+    """粗估文字中 CJK 字元佔比（排除空白），用於判斷字幕是否為外語（issue 5）。"""
+    if not text:
+        return 0.0
+    non_space = [ch for ch in text if not ch.isspace()]
+    if not non_space:
+        return 0.0
+    cjk = sum(1 for ch in non_space if "一" <= ch <= "鿿")
+    return cjk / len(non_space)
+
+
 def probe(url: str, work_dir: Path, cfg: dict) -> dict:
-    """POST /api/youtube/probe 的核心邏輯。回傳前端要的欄位。"""
+    """POST /api/youtube/probe 的核心邏輯。回傳前端要的欄位。
+
+    2026-08-01 實測：YouTube 對 auto-subs 的回應偶發不穩，第一次 probe 有時抓不到
+    任何字幕、重按才抓到。偵測不到任何字幕時，等 2 秒重試一次再宣告無字幕。
+    """
     info = fetch_subtitles(url, work_dir, cfg)
+    if not info["hasSubs"] and not info["hasAutoSubs"]:
+        time.sleep(2)
+        info = fetch_subtitles(url, work_dir, cfg)
+
+    # 外語字幕判斷（issue 5）：subLang 非 zh 開頭，或字幕內容 CJK 比例低（保險起見雙重判斷，
+    # 因為 subLang 有時是空字串或不精確的語系代碼）
+    foreign_likely = False
+    if info["vttPath"]:
+        try:
+            cues = parse_vtt(Path(info["vttPath"]))
+            sample = " ".join(c["text"] for c in cues[:30])
+            lang = (info["subLang"] or "").lower()
+            lang_foreign = not lang.startswith("zh")
+            content_foreign = _cjk_ratio(sample) < 0.2
+            foreign_likely = lang_foreign or content_foreign
+        except Exception:
+            foreign_likely = not (info["subLang"] or "").lower().startswith("zh")
+
     return {
         "title": info["title"],
         "hasSubs": info["hasSubs"],
         "hasAutoSubs": info["hasAutoSubs"],
         "subLang": info["subLang"],
         "vid": info["vid"],
+        "foreignLikely": foreign_likely,
     }
 
 
@@ -247,6 +282,10 @@ PROMPT_BY_MODE = {
     "transcript": "transcript_punctuate.txt",
 }
 
+# 外語字幕逐字稿的翻譯模式模板（issue 5）：只在 mode="transcript" 且
+# subtitle_mode="translate" 時取代 PROMPT_BY_MODE["transcript"]。
+TRANSCRIPT_TRANSLATE_TEMPLATE = "transcript_translate.txt"
+
 SOURCE_LABEL = {
     "subs": "YouTube 官方字幕",
     "auto-subs": "YouTube 自動字幕",
@@ -254,19 +293,30 @@ SOURCE_LABEL = {
 }
 
 
+def _noop_phase(_phase):
+    pass
+
+
 def convert(url: str, mode: str, work_dir: Path, outputs_dir: Path, cfg: dict,
-            use_whisper: bool = False) -> dict:
+            use_whisper: bool = False, subtitle_mode: str = "original",
+            phase_cb=None) -> dict:
     """POST /api/youtube/convert 核心邏輯。回 {outputMd, content, meta}。
 
     有字幕（probe 已存於 work/）→ 直接用，不重下。
     無字幕且 use_whisper=True → yt-dlp -x --audio-format mp3 下載音軌 → 走 audio.py 的 whisper 管線。
+    subtitle_mode（issue 5，只影響 mode="transcript" 且來源為字幕）：
+      "original" （預設）→ 只加標點分段，嚴禁翻譯與改寫；中文字幕照舊簡轉繁
+      "translate" → 翻成繁體中文，metadata 標明「本逐字稿為 AI 翻譯」
+    phase_cb(str)：背景 job 進度回報用（Phase 10 async 化），可省略。
     """
+    phase_cb = phase_cb or _noop_phase
     if mode not in PROMPT_BY_MODE:
         raise ValueError(f"未知的 mode：{mode}")
 
     work_dir.mkdir(parents=True, exist_ok=True)
     outputs_dir.mkdir(parents=True, exist_ok=True)
 
+    phase_cb("確認字幕")
     vid = video_id_from_url(url)
     existing = sorted(work_dir.glob(f"{vid}.*.vtt"))
     source = None
@@ -288,7 +338,8 @@ def convert(url: str, mode: str, work_dir: Path, outputs_dir: Path, cfg: dict,
     if not vtt_path or not vtt_path.exists():
         if not use_whisper:
             raise RuntimeError("這支影片沒有可用字幕（官方／自動皆無）。")
-        return _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg)
+        return _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg,
+                                     phase_cb=phase_cb)
 
     cues = parse_vtt(vtt_path)
     if source == "auto-subs":
@@ -302,25 +353,34 @@ def convert(url: str, mode: str, work_dir: Path, outputs_dir: Path, cfg: dict,
     subtitle_path = work_dir / f"{vid}.subtitle.txt"
     subtitle_path.write_text(subtitle_text, encoding="utf-8")
 
+    template_override = None
+    if mode == "transcript" and subtitle_mode == "translate":
+        template_override = TRANSCRIPT_TRANSLATE_TEMPLATE
+
+    phase_cb("AI 整理中")
     return _run_ai_stage(
         mode=mode, vid=vid, title=title, video_url=url,
         source_label=SOURCE_LABEL.get(source, source or "字幕"),
         subtitle_rel_path=str(subtitle_path.relative_to(ROOT)),
         char_count=char_count, work_dir=work_dir, outputs_dir=outputs_dir, cfg=cfg,
-        meta_source=source,
+        meta_source=source, template_override=template_override,
+        filename_suffix="-translated" if template_override else "",
     )
 
 
-def _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg):
+def _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg, phase_cb=None):
     """無字幕分支：下載音軌→whisper 逐字稿（純規則加時間軸，不經 AI；符合 D 管線）。
 
     summary 模式在無字幕＋whisper 情境下，一樣可以把 whisper 逐字稿當「字幕」送進
     AI 摘要 prompt；transcript 模式則直接沿用 audio.py 的 segment 輸出（whisper 已含標點，
-    不需要再標點）。
+    不需要再標點）。外語字幕翻譯選項（issue 5）不適用於 whisper 逐字稿路徑。
     """
+    phase_cb = phase_cb or _noop_phase
     from converters.audio import download_audio_mp3, transcribe_and_segment
 
+    phase_cb("下載音軌")
     mp3_path = download_audio_mp3(url, work_dir, vid)
+    phase_cb("Whisper 轉錄中")
     transcript_text, segmented_text = transcribe_and_segment(mp3_path, work_dir, cfg)
 
     char_count = len(re.sub(r"\s", "", transcript_text))
@@ -338,6 +398,7 @@ def _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg):
     # summary 模式：把 whisper 全文當字幕文字，走 AI 摘要
     subtitle_path = work_dir / f"{vid}.subtitle.txt"
     subtitle_path.write_text(transcript_text, encoding="utf-8")
+    phase_cb("AI 整理中")
     return _run_ai_stage(
         mode="summary", vid=vid, title=title, video_url=url,
         source_label=SOURCE_LABEL["whisper"],
@@ -348,8 +409,9 @@ def _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg):
 
 
 def _run_ai_stage(mode, vid, title, video_url, source_label, subtitle_rel_path, char_count,
-                   work_dir, outputs_dir, cfg, meta_source):
-    template_name = PROMPT_BY_MODE[mode]
+                   work_dir, outputs_dir, cfg, meta_source, template_override=None,
+                   filename_suffix=""):
+    template_name = template_override or PROMPT_BY_MODE[mode]
     stem = slugify(title)
     output_rel = f"work/{vid}.{mode}-output.md"
     params = {
@@ -361,8 +423,9 @@ def _run_ai_stage(mode, vid, title, video_url, source_label, subtitle_rel_path, 
     }
     content = run_prompt_to_file(template_name, params, output_rel, cfg, char_count)
 
-    # summary 與 transcript 分開命名，避免同標題互相覆蓋（2026-07-11 實測踩到）
-    out_path = outputs_dir / f"{stem}.{mode}.md"
+    # summary 與 transcript 分開命名，避免同標題互相覆蓋（2026-07-11 實測踩到）；
+    # 翻譯模式再加 -translated 尾碼，避免與「原文整理」版本互相覆寫（issue 5）
+    out_path = outputs_dir / f"{stem}.{mode}{filename_suffix}.md"
     out_path.write_text(content, encoding="utf-8")
 
     return {

@@ -9,13 +9,14 @@ import re
 import subprocess
 import sys
 import threading
+import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
 from converters.file_convert import convert_file, AUDIO_VIDEO_EXTS  # noqa: F401 (exts re-export)
-from converters.youtube import probe as youtube_probe, convert as youtube_convert
+from converters.youtube import probe as youtube_probe, convert as youtube_convert, video_id_from_url
 from converters.audio import convert_audio_file
 from converters.summarize import run_prompt_to_file
 
@@ -66,6 +67,68 @@ def load_config():
 
 def save_config(cfg):
     CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+# ---------- 背景 job 系統（Phase 10：長任務 async 化）----------
+# 問題：Chrome 對長時間無回應的 fetch 會放棄（Failed to fetch），whisper 級任務（幾十分鐘）
+# 必炸——任務其實在 server 跑完，只是頁面收不到。改法：長任務 endpoint 立即回 jobId，
+# 工作丟背景 thread，前端每 3 秒輪詢 GET /api/job/<jobId>。
+#
+# job 表存記憶體 dict：server 重啟就沒了（可接受——長任務本來就該重新觸發，不做持久化
+# 避免過度工程）。JOBS_BY_KEY 用來做同 key（同影片 id／同音檔路徑等）重複觸發防護：
+# 已有 running job 就回同一個 jobId，不開新工作（2026-08-01 實測疊了兩個 whisper
+# 程序白燒 CPU 166 分鐘，這裡就是修這個）。
+JOBS_LOCK = threading.Lock()
+JOBS = {}          # jobId -> {status:"running"|"done"|"error", phase, result, error, key}
+JOBS_BY_KEY = {}    # dedup key -> jobId，只在該 job 還在跑（running）時存在
+
+
+def start_job(key=None):
+    """建立新 job；若同 key 已有 running job，回傳既有 jobId、不開新工作。回 (jobId, isNew)。"""
+    with JOBS_LOCK:
+        if key and key in JOBS_BY_KEY:
+            existing_id = JOBS_BY_KEY[key]
+            existing = JOBS.get(existing_id)
+            if existing and existing["status"] == "running":
+                return existing_id, False
+        job_id = uuid.uuid4().hex[:12]
+        JOBS[job_id] = {"status": "running", "phase": "準備中", "result": None, "error": None, "key": key}
+        if key:
+            JOBS_BY_KEY[key] = job_id
+        return job_id, True
+
+
+def set_job_phase(job_id, phase):
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if job:
+            job["phase"] = phase
+
+
+def finish_job(job_id, result):
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job:
+            return
+        job["status"] = "done"
+        job["result"] = result
+        job["phase"] = "完成"
+        key = job.get("key")
+        if key and JOBS_BY_KEY.get(key) == job_id:
+            del JOBS_BY_KEY[key]
+
+
+def fail_job(job_id, error_msg):
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job:
+            return
+        job["status"] = "error"
+        job["error"] = error_msg
+        job["phase"] = "錯誤"
+        key = job.get("key")
+        if key and JOBS_BY_KEY.get(key) == job_id:
+            del JOBS_BY_KEY[key]
 
 
 def pick_file():
@@ -251,6 +314,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"name": name, "content": fp.read_text(encoding="utf-8")})
         if path == "/api/check-updates":
             return self._send(200, check_markitdown_updates())
+        if path.startswith("/api/job/"):
+            job_id = path[len("/api/job/"):]
+            with JOBS_LOCK:
+                job = JOBS.get(job_id)
+                if not job:
+                    return self._send(404, {"error": "job not found"})
+                resp = {"status": job["status"], "phase": job.get("phase", "")}
+                if job["status"] == "done":
+                    resp["result"] = job["result"]
+                elif job["status"] == "error":
+                    resp["error"] = job["error"]
+            return self._send(200, resp)
         return self._send(404, {"error": "not found"})
 
     def _serve_static(self, path, root):
@@ -315,11 +390,29 @@ class Handler(BaseHTTPRequestHandler):
                 url = (b.get("url") or "").strip()
                 mode = b.get("mode", "summary")
                 use_whisper = bool(b.get("useWhisper"))
+                subtitle_mode = b.get("subtitleMode") or "original"
                 if not url:
                     return self._send(400, {"error": "缺少 YouTube 網址"})
                 cfg = load_config()
-                result = youtube_convert(url, mode, WORK_DIR, OUTPUTS_DIR, cfg, use_whisper=use_whisper)
-                return self._send(200, result)
+                vid = video_id_from_url(url)
+                # dedup key 含 mode／useWhisper／subtitleMode：同一支影片＋同一組參數的
+                # 重複觸發（例如連點兩下）回同一個 jobId，不開新工作／不重跑 whisper
+                key = f"youtube:{vid}:{mode}:{use_whisper}:{subtitle_mode}"
+                job_id, is_new = start_job(key)
+                if is_new:
+                    def _worker(job_id=job_id, url=url, mode=mode, use_whisper=use_whisper,
+                                subtitle_mode=subtitle_mode, cfg=cfg):
+                        try:
+                            result = youtube_convert(
+                                url, mode, WORK_DIR, OUTPUTS_DIR, cfg,
+                                use_whisper=use_whisper, subtitle_mode=subtitle_mode,
+                                phase_cb=lambda p: set_job_phase(job_id, p),
+                            )
+                            finish_job(job_id, result)
+                        except Exception as e:
+                            fail_job(job_id, str(e))
+                    threading.Thread(target=_worker, daemon=True).start()
+                return self._send(200, {"jobId": job_id})
 
             if path == "/api/update-ytdlp":
                 proc = subprocess.run(["brew", "upgrade", "yt-dlp"], capture_output=True, text=True, timeout=180)
@@ -335,8 +428,21 @@ class Handler(BaseHTTPRequestHandler):
                 if not src.is_file():
                     return self._send(400, {"error": f"找不到檔案：{src}"})
                 cfg = load_config()
-                result = convert_audio_file(src, OUTPUTS_DIR, WORK_DIR, cfg)
-                return self._send(200, result)
+                # dedup key＝解析後的絕對路徑：同一音檔重複觸發回同一個 jobId
+                key = f"audio:{src.resolve()}"
+                job_id, is_new = start_job(key)
+                if is_new:
+                    def _worker(job_id=job_id, src=src, cfg=cfg):
+                        try:
+                            result = convert_audio_file(
+                                src, OUTPUTS_DIR, WORK_DIR, cfg,
+                                phase_cb=lambda p: set_job_phase(job_id, p),
+                            )
+                            finish_job(job_id, result)
+                        except Exception as e:
+                            fail_job(job_id, str(e))
+                    threading.Thread(target=_worker, daemon=True).start()
+                return self._send(200, {"jobId": job_id})
 
             if path == "/api/summarize":
                 b = self._body_json()
@@ -361,25 +467,40 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     audience_instruction = AUDIENCE_INSTRUCTIONS.get(audience_key, AUDIENCE_INSTRUCTIONS["exec"])
 
-                input_path = WORK_DIR / "summarize-input.txt"
-                WORK_DIR.mkdir(parents=True, exist_ok=True)
-                input_path.write_text(source_text, encoding="utf-8")
-
-                output_rel = "work/summary-output.md"
                 cfg = load_config()
-                params = {
-                    "source_path": str(input_path.relative_to(ROOT)),
-                    "source_char_count": source_char_count,
-                    "length_pct": length_pct,
-                    "target_char_count": target_char_count,
-                    "tone_instruction": tone_instruction,
-                    "audience_instruction": audience_instruction,
-                    "output_path": output_rel,
-                }
-                content = run_prompt_to_file(
-                    "general_summary.txt", params, output_rel, cfg, source_char_count
-                )
-                return self._send(200, {"content": content})
+                # dedup key：同一份來源＋同一組摘要參數重複觸發（例如連點「產生摘要」）
+                # 回同一個 jobId
+                key = f"summarize:{source_md}:{length_pct}:{tone_key}:{audience_key}:{audience_custom}"
+                job_id, is_new = start_job(key)
+                if is_new:
+                    WORK_DIR.mkdir(parents=True, exist_ok=True)
+                    # 檔名含 jobId：避免併發的多個摘要 job 互搶同一份 work/ 暫存檔
+                    # （改 async 前是固定檔名 summarize-input.txt，只有一個 job 在跑時沒事，
+                    # 但 async 化後使用者可能同時觸發不同來源的摘要，固定檔名會互相覆寫）
+                    input_path = WORK_DIR / f"summarize-input-{job_id}.txt"
+                    input_path.write_text(source_text, encoding="utf-8")
+                    output_rel = f"work/summarize-output-{job_id}.md"
+
+                    def _worker(job_id=job_id, input_path=input_path, output_rel=output_rel, cfg=cfg):
+                        try:
+                            params = {
+                                "source_path": str(input_path.relative_to(ROOT)),
+                                "source_char_count": source_char_count,
+                                "length_pct": length_pct,
+                                "target_char_count": target_char_count,
+                                "tone_instruction": tone_instruction,
+                                "audience_instruction": audience_instruction,
+                                "output_path": output_rel,
+                            }
+                            content = run_prompt_to_file(
+                                "general_summary.txt", params, output_rel, cfg, source_char_count,
+                                phase_cb=lambda p: set_job_phase(job_id, p),
+                            )
+                            finish_job(job_id, {"content": content})
+                        except Exception as e:
+                            fail_job(job_id, str(e))
+                    threading.Thread(target=_worker, daemon=True).start()
+                return self._send(200, {"jobId": job_id})
 
             if path == "/api/update-markitdown":
                 b = self._body_json()

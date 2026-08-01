@@ -216,6 +216,13 @@
     </div>
     <div id="yt-mode-row" style="display:none; margin:8px 0;">
       <div style="font-size:0.9rem; color:var(--muted); margin-bottom:6px;" id="yt-title-lb"></div>
+      <div id="yt-subtitle-mode-row" style="display:none; margin-bottom:8px; font-size:1rem;">
+        <span style="color:var(--muted); margin-right:8px;">逐字稿語言：</span>
+        <label style="margin-right:14px; font-size:1rem;">
+          <input type="radio" name="yt-subtitle-mode" value="original" checked> 原文整理</label>
+        <label style="font-size:1rem;">
+          <input type="radio" name="yt-subtitle-mode" value="translate"> 翻譯成繁中</label>
+      </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <button class="btn small" id="yt-summary-btn">AI 摘要</button>
         <button class="btn small secondary" id="yt-transcript-btn">可讀逐字稿</button>
@@ -229,6 +236,9 @@
     <div class="status-msg" id="yt-status"></div>
     <div id="yt-update-row" style="display:none; margin-top:6px;">
       <button class="btn small secondary" id="yt-update-btn">yt-dlp 可能過舊，按此更新</button>
+    </div>
+    <div id="yt-retry-row" style="display:none; margin-top:6px;">
+      <button class="btn small secondary" id="yt-retry-btn" style="font-size:1rem;">重試</button>
     </div>
 
     <h3 class="sub-title">技術棧（本地／雲端）</h3>
@@ -517,6 +527,30 @@ async function fetchJson(url, opts) {
   return data;
 }
 
+function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+
+// 長任務 async 化（Phase 10）：/api/youtube/convert、/api/audio/convert、/api/summarize
+// 立即回 {jobId}，這裡每 3 秒輪詢 GET /api/job/<id>，用 job 回報的 phase 更新 fauxBar
+// 文案（比原本假裝的固定文案誠實），done 回 result、error 就 throw。
+async function pollJob(jobId, bar, statusId) {
+  while (true) {
+    await sleep(3000);
+    let res, data;
+    try {
+      res = await fetch("/api/job/" + jobId);
+      data = await res.json().catch(() => ({}));
+    } catch (netErr) {
+      // 輪詢本身斷線：job 還在 server 背景跑，當暫時性問題繼續重試
+      continue;
+    }
+    if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+    if (data.phase && bar) bar.relabel(data.phase);
+    if (data.status === "done") return data.result;
+    if (data.status === "error") throw new Error(data.error || "任務失敗");
+    // running：繼續輪詢
+  }
+}
+
 function fauxBar(prefix, etaSec, label, statusId) {
   const wrap = document.getElementById(prefix);
   const fill = document.getElementById(prefix + "-fill");
@@ -618,16 +652,35 @@ async function convertPath(path, displayName) {
   setStatus("convert-status", "");
   const name = displayName || path.split("/").pop();
   const isAV = isAudioVideo(name);
-  const endpoint = isAV ? "/api/audio/convert" : "/api/convert-file";
-  const bar = fauxBar("convert-progress", isAV ? 90 : 15, isAV ? "Whisper 轉錄中（較久）" : "轉換中");
+
+  if (isAV) {
+    // 音檔／影片走 whisper，可能要跑幾十分鐘 → async job＋輪詢（Phase 10）
+    const bar = fauxBar("convert-progress", 60, "送出任務中");
+    try {
+      const r = await fetchJson("/api/audio/convert", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+      const result = await pollJob(r.jobId, bar, "convert-status");
+      bar.done();
+      loadSourceResultIntoUI(result.outputMd, result.content, result.meta, "本機音檔／影片轉錄（Whisper）");
+      setStatus("convert-status", "完成：" + result.outputMd);
+    } catch (e) {
+      bar.fail("轉換失敗：" + e.message);
+    }
+    return;
+  }
+
+  const bar = fauxBar("convert-progress", 15, "轉換中");
   try {
-    const r = await fetchJson(endpoint, {
+    const r = await fetchJson("/api/convert-file", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path }),
     });
     bar.done();
-    loadSourceResultIntoUI(r.outputMd, r.content, r.meta, isAV ? "本機音檔／影片轉錄（Whisper）" : undefined);
+    loadSourceResultIntoUI(r.outputMd, r.content, r.meta);
     setStatus("convert-status", "完成：" + r.outputMd + (r.meta && r.meta.usedOcr ? "（已用 OCR）" : ""));
   } catch (e) {
     bar.fail("轉換失敗：" + e.message);
@@ -674,7 +727,8 @@ document.getElementById("pick-btn").addEventListener("click", async () => {
 });
 
 // ---------- YouTube ----------
-const YT = { url: "", title: "", useWhisper: false };
+const YT = { url: "", title: "", useWhisper: false, foreignLikely: false };
+let LAST_YT_ACTION = null; // { type: "probe" } | { type: "convert", mode }
 
 const YT_SOURCE_LABEL = {
   "subs": "YouTube 官方字幕",
@@ -685,13 +739,32 @@ const YT_SOURCE_LABEL = {
 function ytReset() {
   document.getElementById("yt-mode-row").style.display = "none";
   document.getElementById("yt-update-row").style.display = "none";
+  document.getElementById("yt-retry-row").style.display = "none";
   setStatus("yt-status", "");
+}
+
+// issue 4：只有錯誤真的來自 yt-dlp（server 訊息含 "yt-dlp" 字樣，例如逾時或下載音軌失敗）
+// 才顯示「yt-dlp 可能過舊」；純連線層錯誤（Failed to fetch 等）走一般錯誤＋重試。
+function isYtDlpError(msg) {
+  return /yt-dlp/i.test(msg || "");
+}
+
+function showYtErrorRecovery(msg) {
+  const isYtDlp = isYtDlpError(msg);
+  document.getElementById("yt-update-row").style.display = isYtDlp ? "block" : "none";
+  document.getElementById("yt-retry-row").style.display = isYtDlp ? "none" : "block";
+}
+
+function currentSubtitleMode() {
+  const el = document.querySelector('input[name="yt-subtitle-mode"]:checked');
+  return el ? el.value : "original";
 }
 
 document.getElementById("yt-go").addEventListener("click", async () => {
   const url = document.getElementById("yt-url").value.trim();
   if (!url) { setStatus("yt-status", "請先貼上 YouTube 網址。", true); return; }
   ytReset();
+  LAST_YT_ACTION = { type: "probe" };
   const bar = fauxBar("yt-progress", 12, "抓取字幕中", "yt-status");
   try {
     const r = await fetchJson("/api/youtube/probe", {
@@ -702,11 +775,19 @@ document.getElementById("yt-go").addEventListener("click", async () => {
     bar.done();
     YT.url = url;
     YT.title = r.title || url;
+    YT.foreignLikely = !!r.foreignLikely;
     if (r.hasSubs || r.hasAutoSubs) {
       YT.useWhisper = false;
       document.getElementById("yt-title-lb").textContent =
-        "「" + YT.title + "」（" + (r.hasSubs ? "官方字幕" : "自動字幕") + "）— 選擇轉換方式：";
+        "「" + YT.title + "」（" + (r.hasSubs ? "官方字幕" : "自動字幕") +
+        (YT.foreignLikely ? "・非中文" : "") + "）— 選擇轉換方式：";
       document.getElementById("yt-mode-row").style.display = "block";
+      const modeRow = document.getElementById("yt-subtitle-mode-row");
+      modeRow.style.display = YT.foreignLikely ? "block" : "none";
+      if (!YT.foreignLikely) {
+        const originalRadio = document.querySelector('input[name="yt-subtitle-mode"][value="original"]');
+        if (originalRadio) originalRadio.checked = true;
+      }
     } else {
       // 無字幕 → 原生 dialog 問 whisper
       const ok = confirm("這支影片沒有字幕（官方／自動皆無）。\n要改用 Whisper 語音轉錄嗎？（較慢，影片越長越久）");
@@ -716,7 +797,7 @@ document.getElementById("yt-go").addEventListener("click", async () => {
     }
   } catch (e) {
     bar.fail("字幕抓取失敗：" + e.message);
-    document.getElementById("yt-update-row").style.display = "block";
+    showYtErrorRecovery(e.message);
   }
 });
 
@@ -727,24 +808,28 @@ document.getElementById("yt-cancel-btn").addEventListener("click", ytReset);
 async function ytConvert(mode) {
   document.getElementById("yt-mode-row").style.display = "none";
   setStatus("yt-status", "");
+  LAST_YT_ACTION = { type: "convert", mode };
+  const subtitleMode = YT.useWhisper ? "original" : currentSubtitleMode();
   const label = YT.useWhisper
-    ? "下載音軌＋Whisper 轉錄中（影片越長越久）"
-    : (mode === "summary" ? "AI 整理摘要中" : "AI 整理逐字稿中");
-  const eta = YT.useWhisper ? 600 : 180;
-  const bar = fauxBar("yt-progress", eta, label, "yt-status");
+    ? "送出任務中（下載音軌＋Whisper 轉錄，影片越長越久）"
+    : "送出任務中";
+  const bar = fauxBar("yt-progress", YT.useWhisper ? 30 : 10, label, "yt-status");
   try {
     const r = await fetchJson("/api/youtube/convert", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: YT.url, mode, useWhisper: YT.useWhisper }),
+      body: JSON.stringify({ url: YT.url, mode, useWhisper: YT.useWhisper, subtitleMode }),
     });
+    // 長任務 async 化（Phase 10）：立即拿到 jobId，輪詢真實階段（下載音軌／Whisper
+    // 轉錄中／AI 整理中…），fauxBar 的文案改用 job 回報的 phase，不再是猜的固定字串
+    const result = await pollJob(r.jobId, bar, "yt-status");
     bar.done();
-    loadSourceResultIntoUI(r.outputMd, r.content, r.meta,
-      YT_SOURCE_LABEL[(r.meta && r.meta.source) || ""] || "YouTube");
-    setStatus("yt-status", "完成：" + r.outputMd);
+    loadSourceResultIntoUI(result.outputMd, result.content, result.meta,
+      YT_SOURCE_LABEL[(result.meta && result.meta.source) || ""] || "YouTube");
+    setStatus("yt-status", "完成：" + result.outputMd);
   } catch (e) {
     bar.fail("轉換失敗：" + e.message);
-    document.getElementById("yt-update-row").style.display = "block";
+    showYtErrorRecovery(e.message);
   }
 }
 
@@ -759,6 +844,16 @@ document.getElementById("yt-update-btn").addEventListener("click", async () => {
     setStatus("yt-status", "更新失敗：" + e.message, true);
   } finally {
     btn.disabled = false; btn.textContent = "yt-dlp 可能過舊，按此更新";
+  }
+});
+
+document.getElementById("yt-retry-btn").addEventListener("click", () => {
+  document.getElementById("yt-retry-row").style.display = "none";
+  if (!LAST_YT_ACTION) return;
+  if (LAST_YT_ACTION.type === "probe") {
+    document.getElementById("yt-go").click();
+  } else if (LAST_YT_ACTION.type === "convert") {
+    ytConvert(LAST_YT_ACTION.mode);
   }
 });
 
@@ -804,7 +899,7 @@ document.getElementById("sum-go").addEventListener("click", async () => {
   setStatus("sum-status", "");
   const btn = document.getElementById("sum-go");
   btn.disabled = true;
-  const bar = fauxBar("sum-progress", 60, "AI 摘要生成中", "sum-status");
+  const bar = fauxBar("sum-progress", 30, "送出任務中", "sum-status");
   try {
     const r = await fetchJson("/api/summarize", {
       method: "POST",
@@ -814,6 +909,7 @@ document.getElementById("sum-go").addEventListener("click", async () => {
         audience: audienceSel, audienceCustom,
       }),
     });
+    const result = await pollJob(r.jobId, bar, "sum-status");
     bar.done();
     STATE.lastSummaryPct = lengthPct;
     const toneTxt = document.getElementById("sum-tone").selectedOptions[0].textContent;
@@ -824,7 +920,7 @@ document.getElementById("sum-go").addEventListener("click", async () => {
       kind: "summary",
       label: srcDoc.label + " · " + lengthPct + "% · " + toneTxt + " · " + audTxt,
       filename: srcDoc.filename + "-summary-" + lengthPct + "pct",
-      content: r.content,
+      content: result.content,
       sourceLabel: "AI 摘要（" + lengthPct + "%／" + toneTxt + "／" + audTxt + "）",
       params: { lengthPct, tone, audience: audTxt },
     });
