@@ -678,7 +678,9 @@ async function convertPath(path, displayName) {
       });
       const result = await pollJob(r.jobId, bar, "convert-status");
       bar.done();
-      loadSourceResultIntoUI(result.outputMd, result.content, result.meta, "本機音檔／影片轉錄（Whisper）");
+      loadSourceResultIntoUI(result.outputMd, result.content,
+        Object.assign({}, result.meta, { origin: name + "（Whisper 轉錄）" }),
+        "本機音檔／影片轉錄（Whisper）");
       setStatus("convert-status", "完成：" + result.outputMd);
     } catch (e) {
       bar.fail("轉換失敗：" + e.message);
@@ -694,7 +696,7 @@ async function convertPath(path, displayName) {
       body: JSON.stringify({ path }),
     });
     bar.done();
-    loadSourceResultIntoUI(r.outputMd, r.content, r.meta);
+    loadSourceResultIntoUI(r.outputMd, r.content, Object.assign({}, r.meta, { origin: name }));
     setStatus("convert-status", "完成：" + r.outputMd + (r.meta && r.meta.usedOcr ? "（已用 OCR）" : ""));
   } catch (e) {
     bar.fail("轉換失敗：" + e.message);
@@ -937,7 +939,9 @@ document.getElementById("sum-go").addEventListener("click", async () => {
       content: result.content,
       sourceLabel: "AI 摘要（" + lengthPct + "%／" + toneTxt + "／" + audTxt + "）",
       params: { lengthPct, tone, audience: audTxt },
-      meta: (srcDoc.meta && srcDoc.meta.videoUrl) ? { videoUrl: srcDoc.meta.videoUrl } : null,
+      meta: srcDoc.meta
+        ? { videoUrl: srcDoc.meta.videoUrl || null, origin: srcDoc.meta.origin || null }
+        : null,
     });
     selectMidDoc(sumId);
     setStatus("sum-status", "摘要已產生，顯示於中欄。要修改可在右欄「編輯對象」選它。");
@@ -1077,11 +1081,20 @@ function mdToPlain(md) {
     .trim();
 }
 
+// 複製時的來源標示：YouTube 給原連結；本機檔給原始檔名；再不行從內文「來源：」行撈
+function docSourceLine(doc) {
+  const url = docYoutubeUrl(doc);
+  if (url) return url;
+  if (doc.meta && doc.meta.origin) return "來源：" + doc.meta.origin;
+  const m = /^來源：(.+)$/m.exec(doc.content || "");
+  if (m) return "來源：" + m[1].trim();
+  return "來源：" + doc.filename + "（" + (doc.sourceLabel || "本機檔案") + "）";
+}
+
 document.getElementById("copy-md-btn").addEventListener("click", async () => {
   const doc = getDoc(STATE.midDocId);
   if (!doc) return;
-  const url = docYoutubeUrl(doc);
-  const text = (url ? url + "\n\n" : "") + mdToPlain(doc.content);
+  const text = docSourceLine(doc) + "\n\n" + mdToPlain(doc.content);
   const btn = document.getElementById("copy-md-btn");
   try {
     await navigator.clipboard.writeText(text);
@@ -1136,6 +1149,16 @@ async function openOutputFile(name) {
     setStatus("save-status", "載入失敗：" + e.message, true);
   }
 }
+
+// ---------- 未存檔防護：頁面上有沒存檔的摘要／編輯時，關閉或重新整理前警告 ----------
+window.addEventListener("beforeunload", (e) => {
+  const hasUnsavedSummary = STATE.docs.some(d => d.kind === "summary" && !d.savedPath);
+  const rightDirty = STATE.rightDocId && isRightDirty();
+  if (hasUnsavedSummary || rightDirty) {
+    e.preventDefault();
+    e.returnValue = "";  // Chrome 需要設這個才會跳確認框
+  }
+});
 
 // ---------- 初始化 ----------
 setTraceMode(true);
