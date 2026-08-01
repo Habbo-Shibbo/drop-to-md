@@ -313,6 +313,7 @@
     <div class="doc-picker-row" id="mid-picker-row" style="display:none;">
       <label for="mid-doc-select">顯示文件</label>
       <select class="doc-picker" id="mid-doc-select"></select>
+      <button class="btn small secondary" id="copy-md-btn" title="複製（YouTube 連結＋內文純文字，可直接貼社群）">複製</button>
     </div>
     <div class="meta-bar" id="meta-bar" style="display:none;">
       <span id="meta-filename"></span>
@@ -936,6 +937,7 @@ document.getElementById("sum-go").addEventListener("click", async () => {
       content: result.content,
       sourceLabel: "AI 摘要（" + lengthPct + "%／" + toneTxt + "／" + audTxt + "）",
       params: { lengthPct, tone, audience: audTxt },
+      meta: (srcDoc.meta && srcDoc.meta.videoUrl) ? { videoUrl: srcDoc.meta.videoUrl } : null,
     });
     selectMidDoc(sumId);
     setStatus("sum-status", "摘要已產生，顯示於中欄。要修改可在右欄「編輯對象」選它。");
@@ -1054,6 +1056,40 @@ document.getElementById("markitdown-rollback-btn").addEventListener("click", asy
   } finally {
     btn.disabled = false; btn.textContent = "回滾";
   }
+});
+
+// ---------- 複製（貼社群用：YouTube 連結＋空行＋純文字內文） ----------
+function docYoutubeUrl(doc) {
+  if (doc.meta && doc.meta.videoUrl) return doc.meta.videoUrl;
+  const m = /(https:\/\/(?:www\.)?(?:youtube\.com|youtu\.be)\/[A-Za-z0-9_\-./?=&%#]+)/.exec(doc.content || "");
+  return m ? m[1] : null;
+}
+
+function mdToPlain(md) {
+  return md
+    .replace(/^#{1,6}\s*/gm, "")            // 標題井字號
+    .replace(/\*\*([^*]+)\*\*/g, "$1")      // 粗體
+    .replace(/\*([^*\n]+)\*/g, "$1")        // 斜體
+    .replace(/`([^`]+)`/g, "$1")            // inline code
+    .replace(/^[-*]\s+/gm, "• ")            // 清單符號
+    .replace(/^>\s?/gm, "")                 // 引用
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+document.getElementById("copy-md-btn").addEventListener("click", async () => {
+  const doc = getDoc(STATE.midDocId);
+  if (!doc) return;
+  const url = docYoutubeUrl(doc);
+  const text = (url ? url + "\n\n" : "") + mdToPlain(doc.content);
+  const btn = document.getElementById("copy-md-btn");
+  try {
+    await navigator.clipboard.writeText(text);
+    btn.textContent = "已複製 ✓";
+  } catch (e) {
+    btn.textContent = "複製失敗";
+  }
+  setTimeout(() => { btn.textContent = "複製"; }, 1800);
 });
 
 // ---------- 最近產出（重新整理後把 outputs/ 既有檔案載回頁面） ----------
