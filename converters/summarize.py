@@ -15,6 +15,27 @@ ROOT = Path(__file__).resolve().parent.parent
 PROMPTS_DIR = ROOT / "prompts"
 
 
+def to_traditional(text: str) -> str:
+    """簡體守門：AI（尤其小模型讀外語來源時）偶爾違反 prompt 輸出簡體——
+    用 venv 裡的 OpenCC（s2twp，含台灣用語）做確定性轉繁。2026-08-01 實測
+    haiku 讀英文逐字稿出了整份簡體摘要，此守門為治本。
+    對英文內容是 no-op；opencc 不在時原樣返回。"""
+    venv_py = ROOT / "venv" / "bin" / "python"
+    if not venv_py.exists():
+        return text
+    try:
+        proc = subprocess.run(
+            [str(venv_py), "-c",
+             "import sys; from opencc import OpenCC; sys.stdout.write(OpenCC('s2twp').convert(sys.stdin.read()))"],
+            input=text, capture_output=True, text=True, timeout=120,
+        )
+        if proc.returncode == 0 and proc.stdout:
+            return proc.stdout
+    except Exception:
+        pass
+    return text
+
+
 def load_prompt_template(name: str) -> str:
     path = PROMPTS_DIR / name
     if not path.exists():
@@ -76,4 +97,9 @@ def run_prompt_to_file(template_name: str, params: dict, output_rel_path: str, c
     content = out_path.read_text(encoding="utf-8")
     if not content.strip():
         raise RuntimeError(f"AI（引擎 {engine}）寫出的檔案是空的：{output_rel_path}")
+
+    converted = to_traditional(content)
+    if converted != content:
+        content = converted
+        out_path.write_text(content, encoding="utf-8")
     return content
