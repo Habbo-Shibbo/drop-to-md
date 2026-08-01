@@ -84,6 +84,15 @@
   #md-render { font-size:1rem; line-height:1.75; }
   #md-render :is(h1,h2,h3) { line-height:1.35; }
   #md-render pre { background:#f4f2ee; padding:10px 12px; border-radius:8px; overflow-x:auto; }
+  /* 表格：預覽保留原始表格形式（複製到 FB 才轉條列） */
+  /* 視窗窄時不把欄位擠成一字一行：給最小寬度，中欄自己水平捲動 */
+  #md-render { overflow-x:auto; }
+  #md-render table { width:100%; min-width:420px; border-collapse:collapse; margin:14px 0;
+                     font-size:0.95rem; }
+  #md-render th, #md-render td { border:1px solid var(--line); padding:8px 10px;
+                                  text-align:left; vertical-align:top; line-height:1.6; }
+  #md-render th { background:#f4f2ee; font-weight:600; }
+  #md-render tr:nth-child(even) td { background:#faf9f6; }
   #md-render code { font-size:0.92em; }
   .empty-hint { color:var(--muted); font-size:0.95rem; padding:30px 10px; text-align:center; }
 
