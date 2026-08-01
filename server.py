@@ -13,7 +13,7 @@ import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, unquote
 
 from converters.file_convert import convert_file, AUDIO_VIDEO_EXTS  # noqa: F401 (exts re-export)
 from converters.youtube import probe as youtube_probe, convert as youtube_convert, video_id_from_url
@@ -306,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
                     items.append({"name": p.name, "mtime": p.stat().st_mtime})
             return self._send(200, {"items": items})
         if path.startswith("/api/outputs/"):
-            name = path[len("/api/outputs/"):]
+            name = unquote(path[len("/api/outputs/"):])  # 中文檔名經 encodeURIComponent 而來
             name = Path(name).name  # strip any path traversal
             fp = OUTPUTS_DIR / name
             if not fp.exists():

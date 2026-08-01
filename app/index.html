@@ -117,6 +117,12 @@
   .save-feedback button { font-size:0.85rem; padding:6px 12px; border-radius:6px; border:1px solid var(--line);
                            background:#fff; color:var(--accent); cursor:pointer; }
 
+  /* ---- 最近產出清單 ---- */
+  .recent-list { list-style:none; margin:0; padding:0; }
+  .recent-list li { padding:7px 4px; border-bottom:1px solid var(--line); font-size:0.92rem;
+                    cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .recent-list li:hover { color:var(--accent); background:#eef1f8; }
+
   /* 存檔按鈕：檔名過長截尾 */
   .save-row .btn { max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
@@ -239,6 +245,12 @@
     </div>
     <div id="yt-retry-row" style="display:none; margin-top:6px;">
       <button class="btn small secondary" id="yt-retry-btn" style="font-size:1rem;">重試</button>
+    </div>
+
+    <h3 class="sub-title">最近產出</h3>
+    <div id="recent-outputs">
+      <div class="empty-hint" id="recent-empty" style="padding:8px 0; text-align:left;">（還沒有產出）</div>
+      <ul class="recent-list" id="recent-list"></ul>
     </div>
 
     <h3 class="sub-title">技術棧（本地／雲端）</h3>
@@ -611,6 +623,7 @@ function loadSourceResultIntoUI(name, content, meta, sourceLabel) {
 
   document.getElementById("summary-panel").classList.remove("disabled");
   document.getElementById("sum-go").disabled = false;
+  loadRecentOutputs();
 }
 
 function updateWordCount() {
@@ -967,6 +980,7 @@ async function doSave(variant) {
     setStatus("save-status", "已存檔：" + r.saved);
     document.getElementById("save-feedback-path").textContent = "outputs/" + r.saved;
     document.getElementById("save-feedback").classList.add("show");
+    loadRecentOutputs();
   } catch (e) {
     setStatus("save-status", "存檔失敗：" + e.message, true);
   }
@@ -1042,6 +1056,51 @@ document.getElementById("markitdown-rollback-btn").addEventListener("click", asy
   }
 });
 
+// ---------- 最近產出（重新整理後把 outputs/ 既有檔案載回頁面） ----------
+async function loadRecentOutputs() {
+  try {
+    const r = await fetchJson("/api/outputs");
+    const list = document.getElementById("recent-list");
+    const empty = document.getElementById("recent-empty");
+    list.innerHTML = "";
+    const items = (r.items || []).filter(it => !it.name.startsWith("test"));
+    empty.style.display = items.length ? "none" : "block";
+    for (const it of items.slice(0, 15)) {
+      const li = document.createElement("li");
+      li.textContent = it.name;
+      li.title = it.name + "（點一下載入預覽）";
+      li.addEventListener("click", () => openOutputFile(it.name));
+      list.appendChild(li);
+    }
+  } catch (e) {}
+}
+
+async function openOutputFile(name) {
+  // 已在列表裡就直接切換，不重複註冊
+  const existing = STATE.docs.find(d => d.savedPath === name || d.filename + ".md" === name);
+  if (existing) { selectMidDoc(existing.id); return; }
+  try {
+    const r = await fetchJson("/api/outputs/" + encodeURIComponent(name));
+    const filename = name.replace(/\.md$/, "");
+    const isSummary = /\.summary(-\d+pct)?$|-summary-\d+pct$/.test(filename);
+    const id = addDoc({
+      kind: isSummary ? "summary" : "source",
+      label: filename,
+      filename,
+      content: r.content,
+      sourceLabel: "既有產出（outputs/）",
+      meta: null,
+    });
+    const doc = getDoc(id); doc.savedPath = name;
+    selectMidDoc(id);
+    selectRightDoc(id);
+    document.getElementById("summary-panel").classList.remove("disabled");
+    document.getElementById("sum-go").disabled = false;
+  } catch (e) {
+    setStatus("save-status", "載入失敗：" + e.message, true);
+  }
+}
+
 // ---------- 初始化 ----------
 setTraceMode(true);
 (async () => {
@@ -1050,6 +1109,7 @@ setTraceMode(true);
     STATE.config = r.config;
   } catch (e) {}
   checkMarkitdownUpdates();
+  loadRecentOutputs();
 })();
 </script>
 <script src="/lib/tour.js"></script>
