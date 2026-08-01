@@ -1101,12 +1101,12 @@ document.getElementById("copy-md-btn").addEventListener("click", async () => {
   const doc = getDoc(STATE.midDocId);
   if (!doc) return;
   const srcLine = docSourceLine(doc);
-  let body = doc.content;
-  if (/^https:\/\//.test(srcLine)) {
-    // 第一行已是純 YouTube 連結（粉專才會長影片預覽）→ 內文重複的來源行剔除
-    body = body.replace(/^來源：.*(?:youtube\.com|youtu\.be).*$/m, "").replace(/\n{3,}/g, "\n\n");
-  }
-  const text = srcLine + "\n\n" + mdToPlain(body);
+  // 來源放最後：FB 貼文預覽抓開頭文字，連結擺前面會只剩預覽卡片、看不到摘要內容。
+  // 開頭直接是標題，內文原有的來源行一律剔除（統一由結尾那行交代出處）。
+  const body = doc.content
+    .replace(/^來源：.*$/m, "")
+    .replace(/\n{3,}/g, "\n\n");
+  const text = mdToPlain(body) + "\n\n" + srcLine;
   const btn = document.getElementById("copy-md-btn");
   try {
     await navigator.clipboard.writeText(text);
