@@ -112,12 +112,21 @@ def transcribe_and_segment(audio_path: Path, work_dir: Path, cfg: dict,
     result = run_whisper(audio_path, work_dir, language=language, phase_cb=phase_cb)
     plain_text = result["txt_path"].read_text(encoding="utf-8").strip()
 
+
     if result["srt_path"]:
         srt_text = result["srt_path"].read_text(encoding="utf-8")
         cues = parse_srt(srt_text)
         segmented = segment_with_timestamps(cues, target_chars=200)
     else:
         segmented = plain_text
+
+    # whisper 對中國口音／用語的內容常直接吐簡體（這條路徑不經 AI，summarize 的
+    # 繁體守門管不到）→ 補 OpenCC 轉繁。2026-08-02 實測「納瓦爾原則」那支逐字稿
+    # 出現「没有想過／视频／制造」等簡繁混雜。
+    if language == "Chinese":
+        from converters.summarize import to_traditional
+        plain_text = to_traditional(plain_text)
+        segmented = to_traditional(segmented)
 
     return plain_text, segmented
 
