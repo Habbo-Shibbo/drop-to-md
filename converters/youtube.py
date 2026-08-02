@@ -381,7 +381,8 @@ def _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg, phas
     phase_cb("下載音軌")
     mp3_path = download_audio_mp3(url, work_dir, vid)
     phase_cb("Whisper 轉錄中")
-    transcript_text, segmented_text = transcribe_and_segment(mp3_path, work_dir, cfg)
+    transcript_text, segmented_text = transcribe_and_segment(mp3_path, work_dir, cfg,
+                                                              phase_cb=phase_cb)
 
     char_count = len(re.sub(r"\s", "", transcript_text))
     if mode == "transcript":

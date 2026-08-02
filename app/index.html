@@ -585,7 +585,9 @@ function fauxBar(prefix, etaSec, label, statusId) {
     const e = (Date.now() - start) / 1000;
     let pct = e < etaSec ? 88 * (e / etaSec) : 88 + Math.min(9, (e - etaSec) * 0.4);
     fill.style.width = Math.min(98, pct) + "%";
-    if (lb) lb.textContent = (label || "處理中") + dots[Math.floor(e * 2) % 4] + "（已 " + Math.round(e) + " 秒）";
+    const el = e < 60 ? Math.round(e) + " 秒"
+                      : Math.floor(e / 60) + " 分 " + String(Math.round(e) % 60).padStart(2, "0") + " 秒";
+    if (lb) lb.textContent = (label || "處理中") + dots[Math.floor(e * 2) % 4] + "（已 " + el + "）";
   }, 250);
   return {
     done() {
