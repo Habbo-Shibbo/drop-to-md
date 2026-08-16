@@ -1,6 +1,6 @@
 """headless AI 封裝：呼叫使用者自己的 claude / codex CLI 做摘要與標點。
 
-模式（比照 sanhui server.py :117-137）：
+呼叫模式：
   claude:  ["claude", "-p", prompt, "--allowedTools", "Read", "Write"]
   codex:   ["codex", "exec", "--skip-git-repo-check", prompt]
 兩者都在 cwd=專案根執行，讓 AI 用相對路徑 Read/Write work/ 底下的暫存檔。

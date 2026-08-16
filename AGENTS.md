@@ -1,4 +1,4 @@
 # AGENTS.md
 
-drop-to-md：本機檔案／YouTube／錄音檔轉 Markdown 工具。施工正本與完整規格見
-`/Users/habbo/.claude/plans/markitdown-yt-dlp-talk-to-noble-ember.md`，開工前必讀。
+drop-to-md：本機檔案／YouTube／錄音檔轉 Markdown 工具。
+施工正本與完整規格保存在維護者本機的規劃檔（不隨 repo 發佈），開工前請向維護者索取。

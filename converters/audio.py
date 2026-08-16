@@ -1,6 +1,6 @@
 """功能 D（錄音檔／本地影片→逐字稿）的共用底座＋YouTube whisper fallback 共用。
 
-whisper（`--model turbo`，參數比照 ~/Claude/sanhui/transcribe.sh）產生 txt＋srt，
+whisper（`--model turbo`）產生 txt＋srt，
 srt 拿時間戳 → segment.py 純規則合併句子、每約 200 字插 [MM:SS]。
 whisper 自帶標點，這條路徑不經 AI。
 """

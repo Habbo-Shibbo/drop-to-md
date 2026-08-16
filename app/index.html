@@ -162,6 +162,13 @@
   #manual-body table.mt th, #manual-body table.mt td { border:1px solid var(--line);
                      padding:8px 10px; text-align:left; vertical-align:top; line-height:1.6; }
   #manual-body table.mt th { background:#f4f2ee; font-weight:600; }
+  #manual-body .pre-wrap { position:relative; }
+  #manual-body .pre-wrap pre { padding-right:76px; }
+  #manual-body .pre-copy { position:absolute; top:8px; right:8px; font-size:0.82rem;
+                           padding:4px 10px; border-radius:6px; border:1px solid var(--line);
+                           background:#fff; color:var(--accent); cursor:pointer; }
+  #manual-body .pre-copy:hover { background:#eef1f8; }
+  #manual-body .pre-copy.done { color:#1e8449; border-color:#1e8449; }
   #manual-body hr { border:none; border-top:1px solid var(--line); margin:22px 0; }
   #manual-body .kpoint { background:#eef1f8; border-left:4px solid var(--accent);
                          padding:10px 14px; border-radius:0 8px 8px 0; margin:12px 0;

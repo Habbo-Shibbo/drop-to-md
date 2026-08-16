@@ -172,8 +172,8 @@ Outlook `.msg`、圖片（jpg/png/…）、音檔（mp3/m4a/wav/aac/flac/ogg）�
 
 ```bash
 cd ~/markitdown && git pull
-cd ~/Claude/drop-to-md
-venv/bin/pip install --upgrade '~/markitdown/packages/markitdown[pptx,docx,xlsx,xls,pdf,outlook,audio-transcription]'
+cd ~/drop-to-md   # 換成你放這個專案的資料夾
+venv/bin/pip install --upgrade "$HOME/markitdown/packages/markitdown[pptx,docx,xlsx,xls,pdf,outlook,audio-transcription]"
 ```
 
 ## yt-dlp 更新
