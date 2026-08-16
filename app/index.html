@@ -129,8 +129,16 @@
   /* ---- 最近產出清單 ---- */
   .recent-list { list-style:none; margin:0; padding:0; }
   .recent-list li { padding:7px 4px; border-bottom:1px solid var(--line); font-size:0.92rem;
-                    cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .recent-list li:hover { color:var(--accent); background:#eef1f8; }
+                    display:flex; align-items:center; gap:6px; }
+  .recent-list li:hover { background:#eef1f8; }
+  .recent-list .name { flex:1; min-width:0; cursor:pointer;
+                       overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .recent-list li:hover .name { color:var(--accent); }
+  .recent-list .del { flex:none; border:none; background:none; cursor:pointer;
+                      font-size:1rem; line-height:1; padding:4px 6px; border-radius:6px;
+                      color:#b9b6ae; }
+  .recent-list li:hover .del { color:#c0392b; }
+  .recent-list .del:hover { background:#f8dcd8; }
 
   /* 存檔按鈕：檔名過長截尾 */
   .save-row .btn { max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -1187,9 +1195,24 @@ async function loadRecentOutputs() {
     empty.style.display = items.length ? "none" : "block";
     for (const it of items.slice(0, 15)) {
       const li = document.createElement("li");
-      li.textContent = it.name;
-      li.title = it.name + "（點一下載入預覽）";
-      li.addEventListener("click", () => openOutputFile(it.name));
+
+      const name = document.createElement("span");
+      name.className = "name";
+      name.textContent = it.name;
+      name.title = it.name + "（點一下載入預覽）";
+      name.addEventListener("click", () => openOutputFile(it.name));
+
+      const del = document.createElement("button");
+      del.className = "del";
+      del.textContent = "✕";
+      del.title = "移到垃圾桶";
+      del.addEventListener("click", (e) => {
+        e.stopPropagation();          // 不要觸發載入預覽
+        deleteOutputFile(it.name);
+      });
+
+      li.appendChild(name);
+      li.appendChild(del);
       list.appendChild(li);
     }
   } catch (e) {}
@@ -1204,6 +1227,25 @@ async function originUrlOfSummaryFile(name) {
     const m = /(https:\/\/(?:www\.)?(?:youtube\.com|youtu\.be)\/[A-Za-z0-9_\-./?=&%#]+)/.exec(r.content || "");
     return m ? m[1] : null;
   } catch (e) { return null; }
+}
+
+async function deleteOutputFile(name) {
+  if (!confirm("要把這個檔案移到「垃圾桶」嗎？\n\n" + name + "\n\n（不是永久刪除，可以從垃圾桶救回。）")) return;
+  try {
+    await fetchJson("/api/delete-output", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    // 頁面上已載入的同一份文件標記為未存檔（檔案沒了，但編輯中的內容留著）
+    for (const d of STATE.docs) {
+      if (d.savedPath === name) d.savedPath = null;
+    }
+    setStatus("save-status", "已移到垃圾桶：" + name);
+    loadRecentOutputs();
+  } catch (e) {
+    setStatus("save-status", "刪除失敗：" + e.message, true);
+  }
 }
 
 async function openOutputFile(name) {

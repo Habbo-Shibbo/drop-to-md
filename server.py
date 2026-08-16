@@ -131,6 +131,29 @@ def fail_job(job_id, error_msg):
             del JOBS_BY_KEY[key]
 
 
+def trash_output(name: str) -> dict:
+    """把 outputs/ 裡的單一檔案移到「垃圾桶」（不是直接消滅，誤刪救得回來）。
+
+    路徑鎖在 outputs/ 內：resolve 後檢查父層，擋掉 ../ 之類的穿越。
+    macOS 用 Finder 的 delete（進垃圾桶）；非 macOS 或 Finder 失敗則退回直接刪除。
+    """
+    outputs_resolved = OUTPUTS_DIR.resolve()
+    target = (OUTPUTS_DIR / Path(name).name).resolve()
+    if target.parent != outputs_resolved:
+        raise ValueError("路徑必須在 outputs/ 目錄內")
+    if not target.exists():
+        raise FileNotFoundError(f"檔案不存在：{target.name}")
+
+    if sys.platform == "darwin":
+        script = f'tell application "Finder" to delete POSIX file "{target}"'
+        proc = subprocess.run(["osascript", "-e", script],
+                               capture_output=True, text=True, timeout=30)
+        if proc.returncode == 0:
+            return {"ok": True, "trashed": target.name, "method": "trash"}
+    target.unlink()
+    return {"ok": True, "trashed": target.name, "method": "delete"}
+
+
 def pick_file():
     """跳系統原生檔案選擇器（可複選），回真實路徑陣列（Mac）。取消回空陣列。"""
     if sys.platform != "darwin":
@@ -512,6 +535,18 @@ class Handler(BaseHTTPRequestHandler):
                 rollback_to = (b.get("rollbackTo") or "").strip() or None
                 result = update_markitdown(rollback_to=rollback_to)
                 return self._send(200, result)
+
+            if path == "/api/delete-output":
+                b = self._body_json()
+                name = (b.get("name") or "").strip()
+                if not name:
+                    return self._send(400, {"error": "缺少 name"})
+                try:
+                    return self._send(200, trash_output(name))
+                except ValueError as e:
+                    return self._send(403, {"error": str(e)})
+                except FileNotFoundError as e:
+                    return self._send(404, {"error": str(e)})
 
             if path == "/api/reveal":
                 b = self._body_json()
