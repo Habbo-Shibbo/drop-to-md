@@ -156,7 +156,8 @@ Outlook `.msg`、圖片（jpg/png/…）、音檔（mp3/m4a/wav/aac/flac/ogg）�
 |---|---|---|
 | markitdown | 本地 | 檔案轉 Markdown |
 | tesseract | 本地 | OCR 辨識掃描件 |
-| whisper | 本地 | 音檔／影片逐字稿 |
+| mlx-whisper／whisper | 本地 | 音檔／影片逐字稿。裝了 mlx-whisper 就走 Apple GPU（快約 13 倍），否則用 CPU 版；首次使用會從 Hugging Face 下載模型檔（約 1.5GB，只需一次） |
+| OpenCC | 本地 | 簡體轉繁體（台灣用字），確保產出不會混進簡體 |
 | yt-dlp | 本地執行／連 YouTube | 只下載公開影片的字幕／音軌，不上傳任何內容 |
 | Claude / Codex（headless） | 雲端（你自己的訂閱） | **只有**在產生摘要、或字幕加標點／簡轉繁時，把該段「文字」送出去；檔案本體、聲音、影像全程不離開你的電腦 |
 
