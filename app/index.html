@@ -230,15 +230,6 @@
              padding:14px 22px; border-bottom:1px solid var(--line); position:sticky; top:0; background:#fff; }
   .dlg-bar .t { font-weight:600; font-size:1.05rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .dlg-bar button { border:none; background:#eee; border-radius:6px; padding:8px 16px; cursor:pointer; font-size:0.9rem; }
-  .tour-body { padding:8px 28px 10px; font-size:1rem; line-height:1.85; min-height:280px; overflow-y:auto; max-height:56vh; }
-  .tour-body .kpoint { background:#e9ecf3; border-radius:8px; padding:10px 14px; margin:14px 0; font-size:0.92rem; }
-  .tour-body .role { margin:8px 0; padding-left:14px; }
-  .tour-body .role b { color:var(--accent); }
-  .tour-foot { display:flex; align-items:center; gap:12px; padding:14px 22px; border-top:1px solid var(--line); }
-  .tdots { display:flex; gap:7px; margin-right:auto; }
-  .tdot { width:9px; height:9px; border-radius:50%; background:#d8d5cd; }
-  .tdot.on { background:var(--accent); }
-  .tour-foot button { border:none; border-radius:8px; padding:9px 18px; font-size:0.95rem; cursor:pointer; }
   #t-prev { background:#eee; }
   #t-next { background:var(--accent); color:#fff; }
 </style>
@@ -251,7 +242,7 @@
   </div>
   <div class="header-btns">
     <button class="guide-btn" onclick="openManual()">使用手冊</button>
-    <button class="guide-btn" onclick="openTour()">怎麼使用？</button>
+    <button class="guide-btn" onclick="openInstall()">安裝程序</button>
   </div>
 </header>
 
@@ -440,7 +431,7 @@
 <div id="manual">
   <div class="manual-box">
     <div class="manual-head">
-      <h2>drop-to-md 使用手冊</h2>
+      <h2 id="manual-title">drop-to-md 使用手冊</h2>
       <button class="manual-close" onclick="closeManual()" title="關閉（Esc）">✕</button>
     </div>
     <div class="manual-main">
@@ -449,17 +440,6 @@
     </div>
   </div>
 </div>
-
-<dialog id="tour">
-  <div class="dlg-bar"><div class="t" id="tour-title"></div>
-    <button onclick="document.getElementById('tour').close()">略過</button></div>
-  <div class="tour-body" id="tour-body"></div>
-  <div class="tour-foot">
-    <div class="tdots" id="tdots"></div>
-    <button id="t-prev" onclick="showTour(tstep-1)">上一步</button>
-    <button id="t-next" onclick="tourNext()">下一步</button>
-  </div>
-</dialog>
 
 <script src="/lib/marked.min.js"></script>
 <script src="/lib/diff.js"></script>
@@ -1383,6 +1363,5 @@ setTraceMode(true);
 })();
 </script>
 <script src="/lib/manual.js"></script>
-<script src="/lib/tour.js"></script>
 </body>
 </html>
