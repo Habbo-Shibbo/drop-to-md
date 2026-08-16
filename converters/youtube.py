@@ -65,10 +65,26 @@ def _run(cmd, timeout, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **kw)
 
 
+def get_video_info(url: str, timeout: int = 60) -> dict:
+    """一次 yt-dlp 呼叫取回標題與長度（秒）。長度給前端算 whisper 預估時間用
+    ——沒字幕的長片轉錄約 0.9 倍實時，先告知才不會讓人乾等（2026-08-02 回饋）。"""
+    proc = _run(
+        ["yt-dlp", "--skip-download", "--print", "%(title)s", "--print", "%(duration)s", url],
+        timeout=timeout,
+    )
+    lines = [l.strip() for l in (proc.stdout or "").strip().splitlines() if l.strip()]
+    title = lines[0] if lines else ""
+    duration = 0
+    if len(lines) >= 2:
+        try:
+            duration = int(float(lines[1]))
+        except ValueError:
+            duration = 0
+    return {"title": title or url, "duration": duration}
+
+
 def get_video_title(url: str, timeout: int = 60) -> str:
-    proc = _run(["yt-dlp", "--skip-download", "--print", "%(title)s", url], timeout=timeout)
-    title = (proc.stdout or "").strip().splitlines()[0] if proc.stdout.strip() else ""
-    return title or url
+    return get_video_info(url, timeout=timeout)["title"]
 
 
 def fetch_subtitles(url: str, work_dir: Path, cfg: dict, timeout: int = 90) -> dict:
@@ -118,7 +134,8 @@ def fetch_subtitles(url: str, work_dir: Path, cfg: dict, timeout: int = 90) -> d
             sub_lang = vtt_path.suffixes[-2].lstrip(".") if len(vtt_path.suffixes) >= 2 else ""
             source = "auto-subs"
 
-    title = get_video_title(url, timeout=timeout)
+    vinfo = get_video_info(url, timeout=timeout)
+    title = vinfo["title"]
 
     return {
         "vid": vid,
@@ -128,6 +145,7 @@ def fetch_subtitles(url: str, work_dir: Path, cfg: dict, timeout: int = 90) -> d
         "subLang": sub_lang or "",
         "vttPath": str(vtt_path) if vtt_path else "",
         "source": source,  # "subs" | "auto-subs" | None
+        "duration": vinfo["duration"],
     }
 
 
@@ -274,6 +292,7 @@ def probe(url: str, work_dir: Path, cfg: dict) -> dict:
         "subLang": info["subLang"],
         "vid": info["vid"],
         "foreignLikely": foreign_likely,
+        "durationSec": info.get("duration", 0),
     }
 
 

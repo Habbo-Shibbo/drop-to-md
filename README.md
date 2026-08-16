@@ -88,6 +88,18 @@ venv/bin/markitdown --version
 
 看到版本號（例如 `markitdown 0.1.6`）就代表成功。
 
+### 4.5 選配：裝 mlx-whisper（強烈建議，Apple Silicon 專用）
+
+沒有字幕的 YouTube 影片與本機錄音要靠 Whisper 語音轉錄，CPU 版很慢。
+`mlx-whisper` 走 Apple GPU，實測快約 13 倍（3 分鐘音檔：184 秒 → 14 秒）：
+
+```bash
+venv/bin/pip install mlx-whisper
+```
+
+裝好後 app 會自動優先使用它，失敗才退回 CPU 版；不裝也能用，只是慢。
+第一次執行會下載模型（約 1.5GB，只需一次）。
+
 ### 5. 裝 AI CLI（Claude Code 或 Codex，擇一或都裝）
 
 摘要與字幕加標點靠這個。先裝 Node（如果還沒有）：

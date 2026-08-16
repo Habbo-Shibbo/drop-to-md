@@ -75,6 +75,13 @@ else
 fi
 
 echo ""
+
+# mlx-whisper（選配）：Apple GPU 加速，實測比 CPU whisper 快約 13 倍
+if [ -x "venv/bin/python" ] && venv/bin/python -c "import mlx_whisper" 2>/dev/null; then
+  echo "[OK]   mlx-whisper（Apple GPU 加速，選配）"
+else
+  echo "[--]   mlx-whisper 未安裝（選配）：venv/bin/pip install mlx-whisper 可讓轉錄快約 13 倍"
+fi
 echo "通過 $pass 項，失敗 $fail 項"
 
 if [ "$fail" -eq 0 ]; then

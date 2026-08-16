@@ -754,7 +754,16 @@ document.getElementById("pick-btn").addEventListener("click", async () => {
 });
 
 // ---------- YouTube ----------
-const YT = { url: "", title: "", useWhisper: false, foreignLikely: false };
+const YT = { url: "", title: "", useWhisper: false, foreignLikely: false, durationSec: 0 };
+// 轉錄速度倍率（相對影片長度）。2026-08-02 實測 3 分鐘音檔：
+// mlx-whisper（Apple GPU）14 秒 ≈ 0.08 倍；openai-whisper（CPU）184 秒 ≈ 0.9 倍。
+// 啟動時由 /api/config 的 whisperEngine 決定用哪個，estimate 才不會嚴重高估。
+const WHISPER_SPEED_BY_ENGINE = { mlx: 0.12, cpu: 0.9 };
+let WHISPER_SPEED = 0.9;
+function fmtMin(sec) {
+  const m = Math.floor(sec / 60), s = Math.round(sec % 60);
+  return m + " 分 " + String(s).padStart(2, "0") + " 秒";
+}
 let LAST_YT_ACTION = null; // { type: "probe" } | { type: "convert", mode }
 
 const YT_SOURCE_LABEL = {
@@ -816,8 +825,19 @@ document.getElementById("yt-go").addEventListener("click", async () => {
         if (originalRadio) originalRadio.checked = true;
       }
     } else {
-      // 無字幕 → 原生 dialog 問 whisper
-      const ok = confirm("這支影片沒有字幕（官方／自動皆無）。\n要改用 Whisper 語音轉錄嗎？（較慢，影片越長越久）");
+      // 無字幕 → 先算 whisper 預估時間再問（實測約 0.9 倍實時，長片先講清楚才不會乾等）
+      const dur = r.durationSec || 0;
+      YT.durationSec = dur;
+      const eta = Math.round(dur * WHISPER_SPEED / 60);
+      let msg = "這支影片沒有字幕（官方／自動皆無）。\n要改用 Whisper 語音轉錄嗎？\n\n";
+      if (dur) {
+        msg += "影片長度：" + fmtMin(dur) + "\n預估轉錄時間：約 " + eta + " 分鐘\n";
+        if (dur > 3600) msg += "\n⚠️ 超過 1 小時會跑很久，建議改找有字幕的版本。";
+        else if (dur > 1800) msg += "\n提醒：這比建議的 30 分鐘長，會等上一陣子。";
+      } else {
+        msg += "（取不到影片長度；轉錄約需影片長度的 0.9 倍時間）";
+      }
+      const ok = confirm(msg);
       if (!ok) { setStatus("yt-status", "已取消。"); return; }
       YT.useWhisper = true;
       await ytConvert("transcript");
@@ -1229,6 +1249,8 @@ setTraceMode(true);
   try {
     const r = await fetchJson("/api/config");
     STATE.config = r.config;
+    STATE.whisperEngine = r.whisperEngine || "cpu";
+    WHISPER_SPEED = WHISPER_SPEED_BY_ENGINE[STATE.whisperEngine] || 0.9;
   } catch (e) {}
   checkMarkitdownUpdates();
   loadRecentOutputs();

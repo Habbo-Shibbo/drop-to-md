@@ -296,7 +296,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/ping":
             return self._send(200, {"ok": True, "app": "drop-to-md"})
         if path == "/api/config":
-            return self._send(200, {"ok": True, "config": load_config()})
+            # 附帶目前語音引擎：前端用它算 whisper 預估時間（GPU 與 CPU 差約 13 倍）
+            from converters.audio import mlx_available
+            cfg = load_config()
+            pref = cfg.get("whisper_engine", "auto")
+            engine = "mlx" if (pref in ("auto", "mlx") and mlx_available()) else "cpu"
+            return self._send(200, {"ok": True, "config": cfg, "whisperEngine": engine})
         if path == "/api/pick-file":
             return self._send(200, {"paths": pick_file()})
         if path == "/api/outputs":

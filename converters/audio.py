@@ -53,16 +53,98 @@ def _mmss(sec: float) -> str:
 _TS_RE = re.compile(r"-->\s*(?:(\d+):)?(\d{1,2}):(\d{2}(?:\.\d+)?)]")
 
 
-def run_whisper(audio_path: Path, work_dir: Path, language: str = "Chinese",
-                 timeout: int = 7200, phase_cb=None) -> dict:
-    """呼叫本機 whisper（--model turbo），輸出 txt＋srt 到 work_dir。回 {txt_path, srt_path}。
+VENV_PY = ROOT / "venv" / "bin" / "python"
+_MLX_CACHE = {}
 
-    phase_cb(str)：串流讀 whisper stdout，回報「轉錄中 12:34 / 21:43（57%）」這種
-    真實進度——長影片若只顯示「轉錄中」＋秒數，使用者會以為當機（2026-08-02 回饋）。
+# openai-whisper 用 "Chinese"，mlx-whisper 用 ISO 代碼
+_MLX_LANG = {"Chinese": "zh", "English": "en", "Japanese": "ja", "Korean": "ko"}
+
+
+def mlx_available() -> bool:
+    """venv 裡有沒有 mlx-whisper（Apple GPU 加速版）。結果快取，避免每次轉檔都探測。
+
+    2026-08-02 實測（3 分鐘音檔）：CPU whisper 184 秒 vs mlx 14 秒，約 13 倍差距。
+    """
+    if "ok" in _MLX_CACHE:
+        return _MLX_CACHE["ok"]
+    ok = False
+    if VENV_PY.exists():
+        try:
+            proc = subprocess.run([str(VENV_PY), "-c", "import mlx_whisper"],
+                                   capture_output=True, timeout=60)
+            ok = proc.returncode == 0
+        except Exception:
+            ok = False
+    _MLX_CACHE["ok"] = ok
+    return ok
+
+
+def _stream_progress(proc, total: float, phase_cb, engine_label: str):
+    """讀子程序 stdout（whisper／mlx 皆為 [MM:SS.mmm --> MM:SS.mmm] 格式），回報進度。"""
+    lines = []
+    for line in proc.stdout:
+        lines.append(line)
+        m = _TS_RE.search(line)
+        if not m or not phase_cb:
+            continue
+        h, mnt, sec = m.group(1), m.group(2), m.group(3)
+        done = int(h or 0) * 3600 + int(mnt) * 60 + float(sec)
+        if total:
+            phase_cb(f"{engine_label} 轉錄中 {_mmss(done)} / {_mmss(total)}"
+                     f"（{min(99, int(done / total * 100))}%）")
+        else:
+            phase_cb(f"{engine_label} 轉錄中（已完成 {_mmss(done)} 的音訊）")
+    return lines
+
+
+def run_whisper(audio_path: Path, work_dir: Path, language: str = "Chinese",
+                 timeout: int = 7200, phase_cb=None, cfg: dict = None) -> dict:
+    """本機語音轉文字，輸出 txt＋srt 到 work_dir。回 {txt_path, srt_path, engine}。
+
+    引擎選擇（config `whisper_engine`：auto｜mlx｜cpu，預設 auto）：
+      mlx-whisper（Apple GPU）可用就優先——2026-08-02 實測 3 分鐘音檔 14 秒 vs
+      CPU whisper 184 秒，約 13 倍；失敗自動退回 CPU whisper，不讓使用者卡住。
+
+    phase_cb(str)：串流讀 stdout 回報「轉錄中 12:34 / 21:43（57%）」這種真實進度
+    ——長影片若只顯示「轉錄中」＋秒數，使用者會以為當機（2026-08-02 回饋）。
     """
     work_dir.mkdir(parents=True, exist_ok=True)
     stem = audio_path.stem
-    total = audio_duration_sec(audio_path) if phase_cb else 0.0
+    total = audio_duration_sec(audio_path)
+    engine_pref = (cfg or {}).get("whisper_engine", "auto")
+
+    txt_path = work_dir / f"{stem}.txt"
+    srt_path = work_dir / f"{stem}.srt"
+
+    def _outputs_ok():
+        return txt_path.exists()
+
+    # ---- 首選：mlx-whisper（Apple GPU）----
+    if engine_pref in ("auto", "mlx") and mlx_available():
+        mlx_lang = _MLX_LANG.get(language, "zh")
+        # -u：子程序 stdout 對 pipe 預設是塊緩衝，不加會讓所有進度堆到結束才吐出，
+        # 前端整段時間只看得到「轉錄中」（2026-08-02 實測 21 分鐘音檔踩到）
+        mlx_prompt = "以下是繁體中文的內容，請加上標點符號。" if language == "Chinese" else ""
+        cmd = [str(VENV_PY), "-u", "-m", "converters.mlx_runner",
+               str(audio_path), str(work_dir), mlx_lang, mlx_prompt]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     text=True, bufsize=1, cwd=str(ROOT))
+            lines = _stream_progress(proc, total, phase_cb, "Whisper(GPU)")
+            proc.wait(timeout=timeout)
+            if proc.returncode == 0 and _outputs_ok():
+                return {"txt_path": txt_path, "srt_path": srt_path if srt_path.exists() else None,
+                        "engine": "mlx"}
+            mlx_err = "".join(lines[-20:])
+        except Exception as e:
+            mlx_err = str(e)
+        if engine_pref == "mlx":
+            raise RuntimeError("mlx-whisper 轉錄失敗：\n" + mlx_err[-2000:])
+        # auto：退回 CPU whisper
+        if phase_cb:
+            phase_cb("GPU 轉錄失敗，改用 CPU Whisper（較慢）")
+
+    # ---- 退路：openai-whisper（CPU）----
     prompt = "以下是繁體中文的內容。" if language == "Chinese" else None
     cmd = [
         "whisper", str(audio_path),
@@ -80,27 +162,14 @@ def run_whisper(audio_path: Path, work_dir: Path, language: str = "Chinese",
     else:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  text=True, bufsize=1)
-        lines = []
-        for line in proc.stdout:
-            lines.append(line)
-            m = _TS_RE.search(line)
-            if not m:
-                continue
-            h, mnt, s = m.group(1), m.group(2), m.group(3)
-            done = int(h or 0) * 3600 + int(mnt) * 60 + float(s)
-            if total:
-                phase_cb(f"Whisper 轉錄中 {_mmss(done)} / {_mmss(total)}"
-                         f"（{min(99, int(done / total * 100))}%）")
-            else:
-                phase_cb(f"Whisper 轉錄中（已完成 {_mmss(done)} 的音訊）")
+        lines = _stream_progress(proc, total, phase_cb, "Whisper")
         proc.wait(timeout=timeout)
         rc, tail = proc.returncode, "".join(lines[-40:])
 
-    txt_path = work_dir / f"{stem}.txt"
-    srt_path = work_dir / f"{stem}.srt"
-    if rc != 0 or not txt_path.exists():
+    if rc != 0 or not _outputs_ok():
         raise RuntimeError("whisper 轉錄失敗：\n" + tail[-2000:])
-    return {"txt_path": txt_path, "srt_path": srt_path if srt_path.exists() else None}
+    return {"txt_path": txt_path, "srt_path": srt_path if srt_path.exists() else None,
+            "engine": "cpu"}
 
 
 def transcribe_and_segment(audio_path: Path, work_dir: Path, cfg: dict,
@@ -109,7 +178,7 @@ def transcribe_and_segment(audio_path: Path, work_dir: Path, cfg: dict,
 
     回傳 (plain_transcript_text, segmented_text_with_timestamps)。
     """
-    result = run_whisper(audio_path, work_dir, language=language, phase_cb=phase_cb)
+    result = run_whisper(audio_path, work_dir, language=language, phase_cb=phase_cb, cfg=cfg)
     plain_text = result["txt_path"].read_text(encoding="utf-8").strip()
 
 
