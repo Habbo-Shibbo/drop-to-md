@@ -37,7 +37,8 @@ AUDIENCE_INSTRUCTIONS = {
 }
 
 ROOT = Path(__file__).resolve().parent
-PORT = 8771
+PORT = 8771              # 預設埠；被佔用時往上找（見 main()）
+PORT_FALLBACK_TRIES = 10  # 最多試 8771～8780
 CONFIG_PATH = ROOT / "config.json"
 UPLOADS_DIR = ROOT / "uploads"
 OUTPUTS_DIR = ROOT / "outputs"
@@ -606,9 +607,27 @@ def main():
         save_config(DEFAULT_CONFIG)
     for d in (UPLOADS_DIR, OUTPUTS_DIR, WORK_DIR):
         d.mkdir(parents=True, exist_ok=True)
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    url = f"http://127.0.0.1:{PORT}/"
+    # 埠號自動避讓：8771 若被其他程式（或沒關乾淨的舊 server）佔用，往上找可用的，
+    # 使用者不用改設定也不會看到一堆紅字。實際網址以下面印出的為準。
+    srv = None
+    for candidate in range(PORT, PORT + PORT_FALLBACK_TRIES):
+        try:
+            srv = ThreadingHTTPServer(("127.0.0.1", candidate), Handler)
+            break
+        except OSError as e:
+            if e.errno not in (48, 98):  # 48=macOS EADDRINUSE, 98=Linux
+                raise
+            print(f"（埠 {candidate} 被佔用，改試 {candidate + 1}）")
+    if srv is None:
+        print(f"啟動失敗：{PORT}～{PORT + PORT_FALLBACK_TRIES - 1} 都被佔用。")
+        print("請先關掉其他佔用這些埠的程式，或重開機後再試。")
+        sys.exit(1)
+
+    actual_port = srv.server_address[1]
+    url = f"http://127.0.0.1:{actual_port}/"
     print(f"drop-to-md 執行中 → {url}")
+    if actual_port != PORT:
+        print(f"（預設的 {PORT} 被佔用，這次改用 {actual_port}）")
     print("關閉：在這個視窗按 Ctrl+C")
     if "--no-browser" not in sys.argv:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
