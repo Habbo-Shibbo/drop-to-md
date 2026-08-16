@@ -324,7 +324,8 @@ class Handler(BaseHTTPRequestHandler):
             cfg = load_config()
             pref = cfg.get("whisper_engine", "auto")
             engine = "mlx" if (pref in ("auto", "mlx") and mlx_available()) else "cpu"
-            return self._send(200, {"ok": True, "config": cfg, "whisperEngine": engine})
+            return self._send(200, {"ok": True, "config": cfg, "whisperEngine": engine,
+                                     "outputsPath": str(OUTPUTS_DIR)})
         if path == "/api/pick-file":
             return self._send(200, {"paths": pick_file()})
         if path == "/api/outputs":
