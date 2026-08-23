@@ -194,6 +194,7 @@
   }
 
   /* ---- 最近產出清單 ---- */
+  .recent-foot { display:flex; gap:12px; padding:8px 4px 0; }
   .recent-head { display:flex; align-items:center; justify-content:flex-start; gap:10px; }
   .folder-link { border:none; background:none; padding:2px 4px; cursor:pointer;
                  font-size:0.85rem; font-weight:400; color:var(--accent);
@@ -339,6 +340,12 @@
     <div id="recent-outputs">
       <div class="empty-hint" id="recent-empty" style="padding:8px 0; text-align:left;">（還沒有產出）</div>
       <ul class="recent-list" id="recent-list"></ul>
+      <div class="recent-foot" id="recent-foot" style="display:none;">
+        <button class="folder-link" id="clear-recent-btn"
+                title="只從這個清單收起來，outputs 資料夾裡的檔案完全不動">清空列表</button>
+        <button class="folder-link" id="restore-recent-btn" style="display:none;"
+                title="把先前收起來的項目再顯示出來">顯示全部</button>
+      </div>
     </div>
 
     <h3 class="sub-title">技術棧（本地／雲端）</h3>
@@ -1285,14 +1292,39 @@ document.getElementById("copy-md-btn").addEventListener("click", async () => {
 });
 
 // ---------- 最近產出（重新整理後把 outputs/ 既有檔案載回頁面） ----------
+// 「清空列表」只是把項目從畫面收起來，檔案仍在 outputs/ 資料夾裡。
+// 記在 localStorage，重新整理後維持；之後新產出的檔案不受影響，照常出現。
+const HIDDEN_KEY = "dropmd_hidden_outputs";
+
+function hiddenOutputs() {
+  try { return new Set(JSON.parse(localStorage.getItem(HIDDEN_KEY) || "[]")); }
+  catch (e) { return new Set(); }
+}
+
+function setHiddenOutputs(set) {
+  localStorage.setItem(HIDDEN_KEY, JSON.stringify([...set]));
+}
+
 async function loadRecentOutputs() {
   try {
     const r = await fetchJson("/api/outputs");
     const list = document.getElementById("recent-list");
     const empty = document.getElementById("recent-empty");
     list.innerHTML = "";
-    const items = (r.items || []).filter(it => !it.name.startsWith("test"));
+    const hidden = hiddenOutputs();
+    const all = (r.items || []).filter(it => !it.name.startsWith("test"));
+    const items = all.filter(it => !hidden.has(it.name));
+    const hiddenCount = all.length - items.length;
+
+    document.getElementById("recent-foot").style.display = (all.length ? "flex" : "none");
+    document.getElementById("clear-recent-btn").style.display = items.length ? "inline" : "none";
+    const restoreBtn = document.getElementById("restore-recent-btn");
+    restoreBtn.style.display = hiddenCount ? "inline" : "none";
+    restoreBtn.textContent = "顯示全部（" + hiddenCount + "）";
+
     empty.style.display = items.length ? "none" : "block";
+    empty.textContent = hiddenCount && !items.length
+      ? "（清單已收起，檔案仍在資料夾裡）" : "（還沒有產出）";
     for (const it of items.slice(0, 15)) {
       const li = document.createElement("li");
 
@@ -1328,6 +1360,20 @@ async function originUrlOfSummaryFile(name) {
     return m ? m[1] : null;
   } catch (e) { return null; }
 }
+
+document.getElementById("clear-recent-btn").addEventListener("click", async () => {
+  const r = await fetchJson("/api/outputs").catch(() => ({ items: [] }));
+  const hidden = hiddenOutputs();
+  for (const it of (r.items || [])) hidden.add(it.name);
+  setHiddenOutputs(hidden);
+  loadRecentOutputs();
+  setStatus("save-status", "已收起清單。檔案都還在 outputs 資料夾裡，按「顯示全部」可還原。");
+});
+
+document.getElementById("restore-recent-btn").addEventListener("click", () => {
+  localStorage.removeItem(HIDDEN_KEY);
+  loadRecentOutputs();
+});
 
 document.getElementById("open-outputs-btn").addEventListener("click", async () => {
   // 傳空字串 → server 端解析成 OUTPUTS_DIR 本身，用 open 直接開資料夾
