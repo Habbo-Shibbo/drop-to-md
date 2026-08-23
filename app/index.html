@@ -358,16 +358,20 @@
       <div class="summary-row">
         <label>語氣</label>
         <select id="sum-tone">
+          <option value="auto" selected>由 AI 判斷（依內容決定）</option>
           <option value="formal">正式（書面語，適合存檔）</option>
           <option value="casual">隨和（像跟同事聊天）</option>
           <option value="concise">精簡俐落（最短句、多條列）</option>
           <option value="persuasive">說服．行銷</option>
           <option value="neutral">中立客觀（記者式）</option>
+          <option value="custom">自訂…</option>
         </select>
+        <input type="text" id="sum-tone-custom" placeholder="自訂語氣說明…" style="margin-top:6px; display:none;">
       </div>
       <div class="summary-row">
         <label>讀者角色</label>
         <select id="sum-audience">
+          <option value="auto" selected>由 AI 判斷（依內容決定）</option>
           <option value="exec">決策主管</option>
           <option value="tech">技術實作者</option>
           <option value="sales">業務．客戶溝通</option>
@@ -1038,6 +1042,10 @@ document.getElementById("sum-audience").addEventListener("change", e => {
   document.getElementById("sum-audience-custom").style.display = e.target.value === "custom" ? "block" : "none";
 });
 
+document.getElementById("sum-tone").addEventListener("change", e => {
+  document.getElementById("sum-tone-custom").style.display = e.target.value === "custom" ? "block" : "none";
+});
+
 document.getElementById("sum-go").addEventListener("click", async () => {
   const srcDoc = getDoc(STATE.midDocId);
   if (!srcDoc) {
@@ -1053,8 +1061,13 @@ document.getElementById("sum-go").addEventListener("click", async () => {
   const tone = document.getElementById("sum-tone").value;
   const audienceSel = document.getElementById("sum-audience").value;
   const audienceCustom = document.getElementById("sum-audience-custom").value.trim();
+  const toneCustom = document.getElementById("sum-tone-custom").value.trim();
   if (audienceSel === "custom" && !audienceCustom) {
-    setStatus("sum-status", "選了「自訂…」，請填讀者角色說明。", true);
+    setStatus("sum-status", "讀者角色選了「自訂…」，請填說明。", true);
+    return;
+  }
+  if (tone === "custom" && !toneCustom) {
+    setStatus("sum-status", "語氣選了「自訂…」，請填說明。", true);
     return;
   }
 
@@ -1067,14 +1080,16 @@ document.getElementById("sum-go").addEventListener("click", async () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        sourceMd, lengthPct: Number(lengthPct), tone,
+        sourceMd, lengthPct: Number(lengthPct), tone, toneCustom,
         audience: audienceSel, audienceCustom,
       }),
     });
     const result = await pollJob(r.jobId, bar, "sum-status");
     bar.done();
     STATE.lastSummaryPct = lengthPct;
-    const toneTxt = document.getElementById("sum-tone").selectedOptions[0].textContent;
+    const toneTxt = tone === "custom"
+      ? toneCustom
+      : document.getElementById("sum-tone").selectedOptions[0].textContent;
     const audTxt = audienceSel === "custom"
       ? audienceCustom
       : document.getElementById("sum-audience").selectedOptions[0].textContent;

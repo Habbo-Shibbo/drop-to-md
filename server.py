@@ -21,6 +21,8 @@ from converters.audio import convert_audio_file
 from converters.summarize import run_prompt_to_file
 
 TONE_INSTRUCTIONS = {
+    "auto": "由你判斷：讀完來源後，採用最適合這份內容的語氣（新聞稿走中立、教學走親切、"
+            "商業提案走精準）。不要為了套用某種風格而扭曲原意。",
     "formal": "正式（書面語，適合存檔）：用完整書面句子，避免口語詞，適合直接存檔或轉發。",
     "casual": "隨和（像跟同事聊天）：可以用「你」，語氣輕鬆自然，像口頭跟同事講重點。",
     "concise": "精簡俐落（最短句、多條列）：盡量用條列式，句子越短越好，零修飾詞。",
@@ -29,6 +31,8 @@ TONE_INSTRUCTIONS = {
 }
 
 AUDIENCE_INSTRUCTIONS = {
+    "auto": "由你判斷：依這份內容的性質，推測誰最可能需要讀它，並依那個讀者的關注點"
+            "決定保留什麼、略過什麼、怎麼排序。不確定時就寫給一般讀者看。",
     "exec": "決策主管：只要結論、影響、建議行動，開頭第一句就講結論，細節放後面。",
     "tech": "技術實作者：關注方法、限制、實作上的坑，可以用術語。",
     "sales": "業務．客戶溝通：關注賣點與可以對客戶講的話術，避免內部術語。",
@@ -480,8 +484,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not source_md:
                     return self._send(400, {"error": "缺少 sourceMd（來源檔名）"})
                 length_pct = int(b.get("lengthPct") or 40)
-                tone_key = b.get("tone") or "formal"
-                audience_key = b.get("audience") or "exec"
+                tone_key = b.get("tone") or "auto"
+                audience_key = b.get("audience") or "auto"
+                tone_custom = (b.get("toneCustom") or "").strip()
                 audience_custom = (b.get("audienceCustom") or "").strip()
 
                 src_path = OUTPUTS_DIR / Path(source_md).name
@@ -491,16 +496,19 @@ class Handler(BaseHTTPRequestHandler):
                 source_char_count = len(re.sub(r"\s", "", source_text))
                 target_char_count = max(1, round(source_char_count * length_pct / 100))
 
-                tone_instruction = TONE_INSTRUCTIONS.get(tone_key, TONE_INSTRUCTIONS["formal"])
+                if tone_key == "custom" and tone_custom:
+                    tone_instruction = tone_custom
+                else:
+                    tone_instruction = TONE_INSTRUCTIONS.get(tone_key, TONE_INSTRUCTIONS["auto"])
                 if audience_key == "custom" and audience_custom:
                     audience_instruction = audience_custom
                 else:
-                    audience_instruction = AUDIENCE_INSTRUCTIONS.get(audience_key, AUDIENCE_INSTRUCTIONS["exec"])
+                    audience_instruction = AUDIENCE_INSTRUCTIONS.get(audience_key, AUDIENCE_INSTRUCTIONS["auto"])
 
                 cfg = load_config()
                 # dedup key：同一份來源＋同一組摘要參數重複觸發（例如連點「產生摘要」）
                 # 回同一個 jobId
-                key = f"summarize:{source_md}:{length_pct}:{tone_key}:{audience_key}:{audience_custom}"
+                key = f"summarize:{source_md}:{length_pct}:{tone_key}:{tone_custom}:{audience_key}:{audience_custom}"
                 job_id, is_new = start_job(key)
                 if is_new:
                     WORK_DIR.mkdir(parents=True, exist_ok=True)
