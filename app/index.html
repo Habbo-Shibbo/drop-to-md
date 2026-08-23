@@ -1104,8 +1104,23 @@ document.getElementById("sum-go").addEventListener("click", async () => {
         ? { videoUrl: srcDoc.meta.videoUrl || null, origin: srcDoc.meta.origin || null }
         : null,
     });
+    // server 已直接存進 outputs/：標記成已存檔（右欄存檔鈕才知道是覆寫既有檔），
+    // 並刷新「最近產出」讓它立刻出現在清單裡
+    const savedName = result.outputMd || null;
+    if (savedName) {
+      const doc = getDoc(sumId);
+      if (doc) doc.savedPath = savedName;
+    }
     selectMidDoc(sumId);
-    setStatus("sum-status", "摘要已產生，顯示於中欄。要修改可在右欄「編輯對象」選它。");
+    if (savedName) {
+      loadRecentOutputs();
+      setStatus("sum-status", "摘要已產生並存檔：" + savedName);
+      document.getElementById("save-feedback-path").textContent = "outputs/" + savedName;
+      document.getElementById("save-feedback").classList.add("show");
+      STATE.lastSavedName = savedName;
+    } else {
+      setStatus("sum-status", "摘要已產生，顯示於中欄。要修改可在右欄「編輯對象」選它。");
+    }
   } catch (e) {
     bar.fail("摘要失敗：" + e.message);
   } finally {

@@ -534,7 +534,12 @@ class Handler(BaseHTTPRequestHandler):
                                 "general_summary.txt", params, output_rel, cfg, source_char_count,
                                 phase_cb=lambda p: set_job_phase(job_id, p),
                             )
-                            finish_job(job_id, {"content": content})
+                            # 摘要直接落地到 outputs/，與轉檔／逐字稿一致。
+                            # 先前只回傳內容不存檔，使用者以為東西不見了（2026-08-17 回饋）。
+                            stem = safe_stem(source_md[:-3] if source_md.endswith(".md") else source_md)
+                            out_name = f"{stem}-summary-{length_pct}pct.md"
+                            (OUTPUTS_DIR / out_name).write_text(content, encoding="utf-8")
+                            finish_job(job_id, {"content": content, "outputMd": out_name})
                         except Exception as e:
                             fail_job(job_id, str(e))
                     threading.Thread(target=_worker, daemon=True).start()
