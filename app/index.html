@@ -194,6 +194,11 @@
   }
 
   /* ---- 最近產出清單 ---- */
+  .recent-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .folder-link { border:none; background:none; padding:2px 4px; cursor:pointer;
+                 font-size:0.85rem; font-weight:400; color:var(--accent);
+                 text-decoration:underline; text-underline-offset:3px; }
+  .folder-link:hover { color:var(--ink); }
   .recent-list { list-style:none; margin:0; padding:0; }
   .recent-list li { padding:7px 4px; border-bottom:1px solid var(--line); font-size:0.92rem;
                     display:flex; align-items:center; gap:6px; }
@@ -325,7 +330,12 @@
       <button class="btn small secondary" id="yt-retry-btn" style="font-size:1rem;">重試</button>
     </div>
 
-    <h3 class="sub-title">最近產出</h3>
+    <h3 class="sub-title recent-head">
+      <span>最近產出</span>
+      <button class="folder-link" id="open-outputs-btn" title="在 Finder 開啟 outputs 資料夾">
+        開啟資料夾
+      </button>
+    </h3>
     <div id="recent-outputs">
       <div class="empty-hint" id="recent-empty" style="padding:8px 0; text-align:left;">（還沒有產出）</div>
       <ul class="recent-list" id="recent-list"></ul>
@@ -1318,6 +1328,19 @@ async function originUrlOfSummaryFile(name) {
     return m ? m[1] : null;
   } catch (e) { return null; }
 }
+
+document.getElementById("open-outputs-btn").addEventListener("click", async () => {
+  // 傳空字串 → server 端解析成 OUTPUTS_DIR 本身，用 open 直接開資料夾
+  try {
+    await fetchJson("/api/reveal", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: ".", mode: "open" }),
+    });
+  } catch (e) {
+    setStatus("save-status", "開啟資料夾失敗：" + e.message, true);
+  }
+});
 
 async function deleteOutputFile(name) {
   if (!confirm("要把這個檔案移到「垃圾桶」嗎？\n\n" + name + "\n\n（不是永久刪除，可以從垃圾桶救回。）")) return;
