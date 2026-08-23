@@ -52,6 +52,19 @@
   .yt-row input[type=text] { flex:1; font-size:1rem; padding:10px 12px; border:1px solid var(--line);
                               border-radius:8px; }
 
+  /* 執行中的進度區要一眼看得到——原本只是一條細灰線，使用者關掉確認框後
+     根本沒注意到任務已經開始（2026-08-17 回饋）。跑起來時卡片化＋動態條紋。 */
+  .fauxbar-wrap.on { padding:12px 14px; background:#eef1f8; border:1px solid var(--accent);
+                     border-radius:10px; margin:10px 0 4px; }
+  .fauxbar-wrap.on .fauxbar-label { font-size:1rem; color:var(--accent); font-weight:600; }
+  .fauxbar-wrap.on .fauxbar { height:14px; }
+  .fauxbar-wrap.on .fauxbar > i {
+    background-image:repeating-linear-gradient(45deg,
+      rgba(255,255,255,.28) 0 10px, rgba(255,255,255,0) 10px 20px);
+    background-size:28px 28px;
+    animation:fauxbar-move .8s linear infinite;
+  }
+  @keyframes fauxbar-move { from { background-position:0 0; } to { background-position:28px 0; } }
   .fauxbar { height:10px; background:#e6e3dc; border-radius:6px; overflow:hidden; margin:10px 0 4px; }
   .fauxbar > i { display:block; height:100%; width:0; background:var(--accent);
                  border-radius:6px; transition:width .4s linear; }
@@ -285,6 +298,10 @@
       <input type="text" id="yt-url" placeholder="貼上 YouTube 網址…">
       <button class="btn secondary" id="yt-go">轉換</button>
     </div>
+    <div class="fauxbar-wrap" id="yt-progress">
+      <div class="fauxbar-label" id="yt-progress-lb">處理中…</div>
+      <div class="fauxbar"><i id="yt-progress-fill"></i></div>
+    </div>
     <div id="yt-mode-row" style="display:none; margin:8px 0;">
       <div style="font-size:0.9rem; color:var(--muted); margin-bottom:6px;" id="yt-title-lb"></div>
       <div id="yt-subtitle-mode-row" style="display:none; margin-bottom:8px; font-size:1rem;">
@@ -299,10 +316,6 @@
         <button class="btn small secondary" id="yt-transcript-btn">可讀逐字稿</button>
         <button class="btn small secondary" id="yt-cancel-btn">取消</button>
       </div>
-    </div>
-    <div class="fauxbar-wrap" id="yt-progress">
-      <div class="fauxbar-label" id="yt-progress-lb">處理中…</div>
-      <div class="fauxbar"><i id="yt-progress-fill"></i></div>
     </div>
     <div class="status-msg" id="yt-status"></div>
     <div id="yt-update-row" style="display:none; margin-top:6px;">
@@ -644,6 +657,8 @@ function fauxBar(prefix, etaSec, label, statusId) {
   const lb = document.getElementById(prefix + "-lb");
   statusId = statusId || "convert-status";
   wrap.classList.add("on");
+  // 進度區就緊貼在觸發按鈕下方；萬一使用者捲到別處，輕推回視野內即可
+  try { wrap.scrollIntoView({ block: "nearest" }); } catch (e) {}
   const start = Date.now();
   const dots = ["", "·", "··", "···"];
   const t = setInterval(() => {
@@ -930,6 +945,12 @@ document.getElementById("yt-cancel-btn").addEventListener("click", ytReset);
 async function ytConvert(mode) {
   document.getElementById("yt-mode-row").style.display = "none";
   setStatus("yt-status", "");
+  // 執行中鎖住按鈕：兼作第二個「有在跑」的訊號，也避免重複送出同一個任務
+  const goBtn = document.getElementById("yt-go");
+  const goLabel = goBtn.textContent;
+  goBtn.disabled = true;
+  goBtn.textContent = "處理中…";
+  const restoreGo = () => { goBtn.disabled = false; goBtn.textContent = goLabel; };
   LAST_YT_ACTION = { type: "convert", mode };
   const subtitleMode = YT.useWhisper ? "original" : currentSubtitleMode();
   const label = YT.useWhisper
@@ -952,6 +973,8 @@ async function ytConvert(mode) {
   } catch (e) {
     bar.fail("轉換失敗：" + e.message);
     showYtErrorRecovery(e.message);
+  } finally {
+    restoreGo();
   }
 }
 
