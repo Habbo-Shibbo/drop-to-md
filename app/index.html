@@ -306,7 +306,7 @@
     </div>
     <div class="status-msg" id="yt-status"></div>
     <div id="yt-update-row" style="display:none; margin-top:6px;">
-      <button class="btn small secondary" id="yt-update-btn">yt-dlp 可能過舊，按此更新</button>
+      <button class="btn small secondary" id="yt-update-btn">YouTube 可能改版了，按此更新 yt-dlp</button>
     </div>
     <div id="yt-retry-row" style="display:none; margin-top:6px;">
       <button class="btn small secondary" id="yt-retry-btn" style="font-size:1rem;">重試</button>
@@ -844,10 +844,20 @@ function ytReset() {
   setStatus("yt-status", "");
 }
 
-// issue 4：只有錯誤真的來自 yt-dlp（server 訊息含 "yt-dlp" 字樣，例如逾時或下載音軌失敗）
-// 才顯示「yt-dlp 可能過舊」；純連線層錯誤（Failed to fetch 等）走一般錯誤＋重試。
+// issue 4：只有錯誤真的來自 yt-dlp 才顯示「yt-dlp 可能過舊」；
+// 純連線層錯誤（Failed to fetch 等）走一般錯誤＋重試。
+//
+// 2026-08-17 補：YouTube 會改反爬機制，舊版 yt-dlp 下載音軌時回 403 Forbidden，
+// 訊息裡不含 "yt-dlp" 字樣，原本的判斷抓不到、更新按鈕不會出現。
+// 抓字幕與下載音軌走不同 API 路徑，音軌防護更嚴——所以常出現「有字幕的正常、
+// 沒字幕要轉錄就 403」。這裡把 403／音軌下載失敗等特徵一併視為需要更新 yt-dlp。
 function isYtDlpError(msg) {
-  return /yt-dlp/i.test(msg || "");
+  const m = msg || "";
+  return /yt-dlp/i.test(m)
+      || /\b403\b|forbidden/i.test(m)
+      || /下載音軌失敗/.test(m)
+      || /unable to download video data/i.test(m)
+      || /sign in to confirm|bot/i.test(m);
 }
 
 function showYtErrorRecovery(msg) {
@@ -955,7 +965,7 @@ document.getElementById("yt-update-btn").addEventListener("click", async () => {
   } catch (e) {
     setStatus("yt-status", "更新失敗：" + e.message, true);
   } finally {
-    btn.disabled = false; btn.textContent = "yt-dlp 可能過舊，按此更新";
+    btn.disabled = false; btn.textContent = "YouTube 可能改版了，按此更新 yt-dlp";
   }
 });
 
