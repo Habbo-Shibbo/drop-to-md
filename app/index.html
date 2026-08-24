@@ -18,7 +18,19 @@
   header h1 { margin:0; font-size:1.7rem; }
   header p { margin:6px 0 0; color:var(--muted); font-size:0.95rem; }
 
-  .layout { display:grid; grid-template-columns: 30% 35% 35%; height: calc(100vh - 84px); }
+  .layout { display:grid; grid-template-columns: 30% 35% 35%; height: calc(100vh - 84px);
+            transition: grid-template-columns .25s ease; }
+  /* 編輯欄收合：右欄縮成一條窄邊，空間全給中欄閱讀區 */
+  .layout.editor-collapsed { grid-template-columns: 30% 1fr 44px; }
+  .layout.editor-collapsed .col-right > *:not(.editor-toggle) { display:none; }
+  .layout.editor-collapsed .col-right { padding:12px 4px; overflow:hidden; }
+  .editor-toggle { border:1px solid var(--line); background:#fff; color:var(--accent);
+                   border-radius:8px; cursor:pointer; font-size:0.85rem; padding:6px 10px;
+                   white-space:nowrap; }
+  .editor-toggle:hover { background:#eef1f8; }
+  .layout.editor-collapsed .editor-toggle { writing-mode:vertical-rl; padding:10px 6px;
+                   width:100%; letter-spacing:2px; }
+  .col-right-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
   .col { min-width:0; overflow-y:auto; padding:20px; }
   .col + .col { border-left:1px solid var(--line); }
   .col-left { background:#faf9f6; }
@@ -432,7 +444,8 @@
 
   <!-- 右欄：編輯（diff trace） -->
   <div class="col col-right">
-    <h2 class="col-title">編輯</h2>
+    <button class="editor-toggle" id="editor-toggle" title="收起編輯欄，把空間讓給閱讀區">收起 ⟩</button>
+    <h2 class="col-title col-right-head"><span>編輯</span></h2>
     <div class="doc-picker-row" id="right-picker-row" style="display:none;">
       <label for="right-doc-select">編輯對象</label>
       <select class="doc-picker" id="right-doc-select"></select>
@@ -1473,6 +1486,25 @@ window.addEventListener("beforeunload", (e) => {
     e.returnValue = "";  // Chrome 需要設這個才會跳確認框
   }
 });
+
+// ---------- 編輯欄收合（偏好記在 localStorage）----------
+const EDITOR_COLLAPSED_KEY = "dropmd_editor_collapsed";
+
+function setEditorCollapsed(collapsed) {
+  const layout = document.querySelector(".layout");
+  const btn = document.getElementById("editor-toggle");
+  layout.classList.toggle("editor-collapsed", collapsed);
+  btn.textContent = collapsed ? "⟨ 編輯" : "收起 ⟩";
+  btn.title = collapsed ? "展開編輯欄" : "收起編輯欄，把空間讓給閱讀區";
+  localStorage.setItem(EDITOR_COLLAPSED_KEY, collapsed ? "1" : "0");
+}
+
+document.getElementById("editor-toggle").addEventListener("click", () => {
+  const collapsed = document.querySelector(".layout").classList.contains("editor-collapsed");
+  setEditorCollapsed(!collapsed);
+});
+
+setEditorCollapsed(localStorage.getItem(EDITOR_COLLAPSED_KEY) === "1");
 
 // ---------- 初始化 ----------
 setTraceMode(true);
