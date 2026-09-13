@@ -152,6 +152,14 @@
   .save-feedback button { font-size:0.85rem; padding:6px 12px; border-radius:6px; border:1px solid var(--line);
                            background:#fff; color:var(--accent); cursor:pointer; }
 
+  /* ---- 頁面內確認框 ---- */
+  #ask-dialog { border:none; border-radius:14px; padding:0; width:min(460px, 92vw);
+                box-shadow:0 18px 50px rgba(0,0,0,.28); }
+  #ask-dialog::backdrop { background:rgba(26,26,26,.45); }
+  .ask-body { padding:22px 24px 8px; font-size:1rem; line-height:1.85; white-space:pre-line; }
+  .ask-body .ask-title { font-size:1.12rem; font-weight:700; margin-bottom:6px; }
+  .ask-actions { display:flex; justify-content:flex-end; gap:10px; padding:14px 24px 20px; }
+
   /* ---- 使用手冊覆蓋層 ---- */
   .header-btns { display:flex; gap:8px; align-items:center; }
   #manual { display:none; position:fixed; inset:0; z-index:60; background:rgba(26,26,26,.45);
@@ -339,6 +347,9 @@
     <div id="yt-update-row" style="display:none; margin-top:6px;">
       <button class="btn small secondary" id="yt-update-btn">YouTube 可能改版了，按此更新 yt-dlp</button>
     </div>
+    <div id="yt-whisper-row" style="display:none; margin-top:6px;">
+      <button class="btn small" id="yt-whisper-btn">改用 Whisper 語音轉錄</button>
+    </div>
     <div id="yt-retry-row" style="display:none; margin-top:6px;">
       <button class="btn small secondary" id="yt-retry-btn" style="font-size:1rem;">重試</button>
     </div>
@@ -480,6 +491,18 @@
     </div>
   </div>
 </div>
+
+<!-- 頁面內確認框：取代原生 confirm()。
+     原生 confirm() 若在「背景分頁」被呼叫，Chrome 會直接回傳 false（等同按取消）。
+     Whisper 詢問是在抓字幕的網路請求結束後才跳出，使用者常已切到別的分頁 → 回來看到「已取消」
+     （2026-09-13 回饋）。<dialog> 是 DOM 元素，切分頁不受影響，會一直等使用者回來。 -->
+<dialog id="ask-dialog">
+  <div class="ask-body" id="ask-body"></div>
+  <div class="ask-actions">
+    <button class="btn secondary" id="ask-cancel">取消</button>
+    <button class="btn" id="ask-ok">確定</button>
+  </div>
+</dialog>
 
 <!-- 使用手冊：app 內覆蓋層，不開新分頁、不另存檔案 -->
 <div id="manual">
@@ -890,6 +913,8 @@ function ytReset() {
   document.getElementById("yt-mode-row").style.display = "none";
   document.getElementById("yt-update-row").style.display = "none";
   document.getElementById("yt-retry-row").style.display = "none";
+  document.getElementById("yt-whisper-row").style.display = "none";
+  YT.useWhisper = false;
   setStatus("yt-status", "");
 }
 
@@ -909,7 +934,20 @@ function isYtDlpError(msg) {
       || /sign in to confirm|bot/i.test(m);
 }
 
+function isNoSubtitleError(msg) {
+  return /沒有可用字幕|沒有字幕/.test(msg || "");
+}
+
+// 沒字幕時「重試」只會一直走同一條死路，直接提供 Whisper 才是有用的下一步
+function showYtWhisperOffer() {
+  document.getElementById("yt-whisper-row").style.display = "block";
+  document.getElementById("yt-retry-row").style.display = "none";
+  document.getElementById("yt-update-row").style.display = "none";
+}
+
 function showYtErrorRecovery(msg) {
+  document.getElementById("yt-whisper-row").style.display = "none";
+  if (isNoSubtitleError(msg)) { showYtWhisperOffer(); return; }
   const isYtDlp = isYtDlpError(msg);
   document.getElementById("yt-update-row").style.display = isYtDlp ? "block" : "none";
   document.getElementById("yt-retry-row").style.display = isYtDlp ? "none" : "block";
@@ -953,16 +991,17 @@ document.getElementById("yt-go").addEventListener("click", async () => {
       const dur = r.durationSec || 0;
       YT.durationSec = dur;
       const eta = Math.round(dur * WHISPER_SPEED / 60);
-      let msg = "這支影片沒有字幕（官方／自動皆無）。\n要改用 Whisper 語音轉錄嗎？\n\n";
+      let msg = "要改用 Whisper 語音轉錄嗎？\n\n";
       if (dur) {
-        msg += "影片長度：" + fmtMin(dur) + "\n預估轉錄時間：約 " + eta + " 分鐘\n";
-        if (dur > 3600) msg += "\n⚠️ 超過 1 小時會跑很久，建議改找有字幕的版本。";
-        else if (dur > 1800) msg += "\n提醒：這比建議的 30 分鐘長，會等上一陣子。";
+        msg += "影片長度：" + fmtMin(dur) + "\n預估轉錄時間：約 " + eta + " 分鐘";
+        if (dur > 3600) msg += "\n\n⚠️ 超過 1 小時會跑很久，建議改找有字幕的版本。";
+        else if (dur > 1800) msg += "\n\n提醒：這比建議的 30 分鐘長，會等上一陣子。";
       } else {
         msg += "（取不到影片長度；轉錄約需影片長度的 0.9 倍時間）";
       }
-      const ok = confirm(msg);
-      if (!ok) { setStatus("yt-status", "已取消。"); return; }
+      const ok = await askConfirm("這支影片沒有字幕（官方／自動皆無）", msg,
+                                  "改用 Whisper 轉錄", "不要");
+      if (!ok) { setStatus("yt-status", "已取消 Whisper 轉錄。"); showYtWhisperOffer(); return; }
       YT.useWhisper = true;
       await ytConvert("transcript");
     }
@@ -1024,6 +1063,17 @@ document.getElementById("yt-update-btn").addEventListener("click", async () => {
   } finally {
     btn.disabled = false; btn.textContent = "YouTube 可能改版了，按此更新 yt-dlp";
   }
+});
+
+document.getElementById("yt-whisper-btn").addEventListener("click", async () => {
+  document.getElementById("yt-whisper-row").style.display = "none";
+  if (!YT.url) {
+    const url = document.getElementById("yt-url").value.trim();
+    if (!url) { setStatus("yt-status", "請先貼上 YouTube 網址。", true); return; }
+    YT.url = url;
+  }
+  YT.useWhisper = true;
+  await ytConvert("transcript");
 });
 
 document.getElementById("yt-retry-btn").addEventListener("click", () => {
@@ -1486,6 +1536,50 @@ window.addEventListener("beforeunload", (e) => {
     e.returnValue = "";  // Chrome 需要設這個才會跳確認框
   }
 });
+
+// ---------- 頁面內確認框（取代原生 confirm，切分頁不會被自動取消）----------
+function askConfirm(title, body, okLabel, cancelLabel) {
+  return new Promise((resolve) => {
+    const dlg = document.getElementById("ask-dialog");
+    const bodyEl = document.getElementById("ask-body");
+    bodyEl.innerHTML = "";
+    const t = document.createElement("div");
+    t.className = "ask-title";
+    t.textContent = title;
+    const b = document.createElement("div");
+    b.textContent = body;
+    bodyEl.appendChild(t);
+    bodyEl.appendChild(b);
+    const ok = document.getElementById("ask-ok");
+    const cancel = document.getElementById("ask-cancel");
+    ok.textContent = okLabel || "確定";
+    cancel.textContent = cancelLabel || "取消";
+    const origTitle = document.title.replace(/^⏳ 等你確認 — /, "");
+    const finish = (v) => {
+      ok.onclick = cancel.onclick = null;
+      dlg.oncancel = null;
+      dlg.close();
+      document.title = origTitle;   // 無論從哪個狀態回答，都還原分頁標題
+      resolve(v);
+    };
+    ok.onclick = () => finish(true);
+    cancel.onclick = () => finish(false);
+    dlg.oncancel = (e) => { e.preventDefault(); finish(false); };  // Esc 鍵
+    dlg.showModal();
+    // 使用者在別的分頁：用分頁標題提醒「有東西在等你」
+    if (document.hidden) {
+      const orig = document.title;
+      document.title = "⏳ 等你確認 — " + orig;
+      const back = () => {
+        if (!document.hidden) {
+          document.title = orig;
+          document.removeEventListener("visibilitychange", back);
+        }
+      };
+      document.addEventListener("visibilitychange", back);
+    }
+  });
+}
 
 // ---------- 編輯欄收合（偏好記在 localStorage）----------
 const EDITOR_COLLAPSED_KEY = "dropmd_editor_collapsed";
