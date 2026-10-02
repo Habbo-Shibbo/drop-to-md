@@ -160,6 +160,10 @@
   #ask-dialog::backdrop { background:rgba(26,26,26,.45); }
   .ask-body { padding:22px 24px 8px; font-size:1rem; line-height:1.85; white-space:pre-line; }
   .ask-body .ask-title { font-size:1.12rem; font-weight:700; margin-bottom:6px; }
+  .ask-lang { padding:4px 24px 0; }
+  .ask-lang-label { font-size:0.92rem; color:var(--muted); margin-bottom:6px; }
+  .ask-lang label { display:inline-block; margin-right:16px; font-size:1rem; cursor:pointer; }
+  .ask-lang-note { font-size:0.82rem; color:var(--muted); margin-top:6px; line-height:1.6; }
   .ask-actions { display:flex; justify-content:flex-end; gap:10px; padding:14px 24px 20px; }
 
   /* ---- 使用手冊覆蓋層 ---- */
@@ -510,6 +514,13 @@
      （2026-09-13 回饋）。<dialog> 是 DOM 元素，切分頁不受影響，會一直等使用者回來。 -->
 <dialog id="ask-dialog">
   <div class="ask-body" id="ask-body"></div>
+  <div class="ask-lang" id="ask-lang" style="display:none;">
+    <div class="ask-lang-label">這支影片主要是什麼語言？</div>
+    <label><input type="radio" name="ask-lang-pick" value="auto" checked> 自動判斷</label>
+    <label><input type="radio" name="ask-lang-pick" value="Chinese"> 中文</label>
+    <label><input type="radio" name="ask-lang-pick" value="English"> 英文</label>
+    <div class="ask-lang-note">中文影片夾雜英文單字沒關係，選主要的語言就好。</div>
+  </div>
   <div class="ask-actions">
     <button class="btn secondary" id="ask-cancel">取消</button>
     <button class="btn" id="ask-ok">確定</button>
@@ -904,7 +915,7 @@ document.getElementById("pick-btn").addEventListener("click", async () => {
 });
 
 // ---------- YouTube ----------
-const YT = { url: "", title: "", useWhisper: false, foreignLikely: false, durationSec: 0 };
+const YT = { url: "", title: "", useWhisper: false, foreignLikely: false, durationSec: 0, whisperLang: "auto" };
 // 轉錄速度倍率（相對影片長度）。2026-08-02 實測 3 分鐘音檔：
 // mlx-whisper（Apple GPU）14 秒 ≈ 0.08 倍；openai-whisper（CPU）184 秒 ≈ 0.9 倍。
 // 啟動時由 /api/config 的 whisperEngine 決定用哪個，estimate 才不會嚴重高估。
@@ -1012,9 +1023,10 @@ document.getElementById("yt-go").addEventListener("click", async () => {
       } else {
         msg += "（取不到影片長度；轉錄約需影片長度的 0.9 倍時間）";
       }
-      const ok = await askConfirm("這支影片沒有字幕（官方／自動皆無）", msg,
-                                  "改用 Whisper 轉錄", "不要");
-      if (!ok) { setStatus("yt-status", "已取消 Whisper 轉錄。"); showYtWhisperOffer(); return; }
+      const ans = await askConfirm("這支影片沒有字幕（官方／自動皆無）", msg,
+                                   "改用 Whisper 轉錄", "不要", true);
+      if (!ans.ok) { setStatus("yt-status", "已取消 Whisper 轉錄。"); showYtWhisperOffer(); return; }
+      YT.whisperLang = ans.language;   // 傳給 Whisper 當轉錄語言，不讓它自己猜錯
       YT.useWhisper = true;
       await ytConvert("transcript");
     }
@@ -1047,7 +1059,8 @@ async function ytConvert(mode) {
     const r = await fetchJson("/api/youtube/convert", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: YT.url, mode, useWhisper: YT.useWhisper, subtitleMode }),
+      body: JSON.stringify({ url: YT.url, mode, useWhisper: YT.useWhisper, subtitleMode,
+                             whisperLang: YT.whisperLang || "auto" }),
     });
     // 長任務 async 化（Phase 10）：立即拿到 jobId，輪詢真實階段（下載音軌／Whisper
     // 轉錄中／AI 整理中…），fauxBar 的文案改用 job 回報的 phase，不再是猜的固定字串
@@ -1085,6 +1098,11 @@ document.getElementById("yt-whisper-btn").addEventListener("click", async () => 
     if (!url) { setStatus("yt-status", "請先貼上 YouTube 網址。", true); return; }
     YT.url = url;
   }
+  const ans = await askConfirm("改用 Whisper 語音轉錄",
+    "要開始轉錄嗎？時間大約是影片長度的 0.1–0.9 倍（看是否有 GPU 加速）。",
+    "開始轉錄", "取消", true);
+  if (!ans.ok) { setStatus("yt-status", "已取消。"); showYtWhisperOffer(); return; }
+  YT.whisperLang = ans.language;
   YT.useWhisper = true;
   await ytConvert("transcript");
 });
@@ -1604,7 +1622,8 @@ window.addEventListener("beforeunload", (e) => {
 });
 
 // ---------- 頁面內確認框（取代原生 confirm，切分頁不會被自動取消）----------
-function askConfirm(title, body, okLabel, cancelLabel) {
+// withLang=true 時對話框會多出語言選擇，resolve 成 {ok, language}；否則 resolve 成 boolean
+function askConfirm(title, body, okLabel, cancelLabel, withLang) {
   return new Promise((resolve) => {
     const dlg = document.getElementById("ask-dialog");
     const bodyEl = document.getElementById("ask-body");
@@ -1621,12 +1640,19 @@ function askConfirm(title, body, okLabel, cancelLabel) {
     ok.textContent = okLabel || "確定";
     cancel.textContent = cancelLabel || "取消";
     const origTitle = document.title.replace(/^⏳ 等你確認 — /, "");
+    const langBox = document.getElementById("ask-lang");
+    langBox.style.display = withLang ? "block" : "none";
     const finish = (v) => {
       ok.onclick = cancel.onclick = null;
       dlg.oncancel = null;
       dlg.close();
       document.title = origTitle;   // 無論從哪個狀態回答，都還原分頁標題
-      resolve(v);
+      if (withLang) {
+        const picked = document.querySelector('input[name="ask-lang-pick"]:checked');
+        resolve({ ok: v, language: picked ? picked.value : "auto" });
+      } else {
+        resolve(v);
+      }
     };
     ok.onclick = () => finish(true);
     cancel.onclick = () => finish(false);

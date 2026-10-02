@@ -317,6 +317,7 @@ def _noop_phase(_phase):
 
 
 def convert(url: str, mode: str, work_dir: Path, outputs_dir: Path, cfg: dict,
+             whisper_lang: str = "auto",
             use_whisper: bool = False, subtitle_mode: str = "original",
             phase_cb=None) -> dict:
     """POST /api/youtube/convert 核心邏輯。回 {outputMd, content, meta}。
@@ -358,7 +359,7 @@ def convert(url: str, mode: str, work_dir: Path, outputs_dir: Path, cfg: dict,
         if not use_whisper:
             raise RuntimeError("這支影片沒有可用字幕（官方／自動皆無）。")
         return _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg,
-                                     phase_cb=phase_cb)
+                                     whisper_lang=whisper_lang, phase_cb=phase_cb)
 
     cues = parse_vtt(vtt_path)
     if source == "auto-subs":
@@ -387,7 +388,8 @@ def convert(url: str, mode: str, work_dir: Path, outputs_dir: Path, cfg: dict,
     )
 
 
-def _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg, phase_cb=None):
+def _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg,
+                          whisper_lang="auto", phase_cb=None):
     """無字幕分支：下載音軌→whisper 逐字稿（純規則加時間軸，不經 AI；符合 D 管線）。
 
     summary 模式在無字幕＋whisper 情境下，一樣可以把 whisper 逐字稿當「字幕」送進
@@ -401,6 +403,7 @@ def _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg, phas
     mp3_path = download_audio_mp3(url, work_dir, vid)
     phase_cb("Whisper 轉錄中")
     transcript_text, segmented_text = transcribe_and_segment(mp3_path, work_dir, cfg,
+                                                              language=whisper_lang,
                                                               phase_cb=phase_cb)
 
     char_count = len(re.sub(r"\s", "", transcript_text))

@@ -425,21 +425,26 @@ class Handler(BaseHTTPRequestHandler):
                 mode = b.get("mode", "summary")
                 use_whisper = bool(b.get("useWhisper"))
                 subtitle_mode = b.get("subtitleMode") or "original"
+                # 使用者在對話框選的語言；預設 auto（能自動判斷就不該來煩使用者）。
+                # 選了中文也只是「主要語言」的提示，夾雜的英文仍會照實轉錄。
+                whisper_lang = b.get("whisperLang") or "auto"
                 if not url:
                     return self._send(400, {"error": "缺少 YouTube 網址"})
                 cfg = load_config()
                 vid = video_id_from_url(url)
                 # dedup key 含 mode／useWhisper／subtitleMode：同一支影片＋同一組參數的
                 # 重複觸發（例如連點兩下）回同一個 jobId，不開新工作／不重跑 whisper
-                key = f"youtube:{vid}:{mode}:{use_whisper}:{subtitle_mode}"
+                key = f"youtube:{vid}:{mode}:{use_whisper}:{subtitle_mode}:{whisper_lang}"
                 job_id, is_new = start_job(key)
                 if is_new:
                     def _worker(job_id=job_id, url=url, mode=mode, use_whisper=use_whisper,
-                                subtitle_mode=subtitle_mode, cfg=cfg):
+                                subtitle_mode=subtitle_mode, cfg=cfg,
+                                whisper_lang=whisper_lang):
                         try:
                             result = youtube_convert(
                                 url, mode, WORK_DIR, OUTPUTS_DIR, cfg,
                                 use_whisper=use_whisper, subtitle_mode=subtitle_mode,
+                                whisper_lang=whisper_lang,
                                 phase_cb=lambda p: set_job_phase(job_id, p),
                             )
                             finish_job(job_id, result)
