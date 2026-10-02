@@ -97,7 +97,7 @@ def _stream_progress(proc, total: float, phase_cb, engine_label: str):
     return lines
 
 
-def run_whisper(audio_path: Path, work_dir: Path, language: str = "Chinese",
+def run_whisper(audio_path: Path, work_dir: Path, language: str = "auto",
                  timeout: int = 7200, phase_cb=None, cfg: dict = None) -> dict:
     """本機語音轉文字，輸出 txt＋srt 到 work_dir。回 {txt_path, srt_path, engine}。
 
@@ -121,7 +121,10 @@ def run_whisper(audio_path: Path, work_dir: Path, language: str = "Chinese",
 
     # ---- 首選：mlx-whisper（Apple GPU）----
     if engine_pref in ("auto", "mlx") and mlx_available():
-        mlx_lang = _MLX_LANG.get(language, "zh")
+        # language="auto" → 傳空字串讓 mlx_runner 交給模型自行偵測。
+        # 寫死 Chinese 會讓英文影片被逼著用中文解讀開頭的音樂／雜訊，
+        # 產生「遊遊遊遊…」這種重複字幻覺（2026-10-03 實測踩到）。
+        mlx_lang = "" if language == "auto" else _MLX_LANG.get(language, "zh")
         # -u：子程序 stdout 對 pipe 預設是塊緩衝，不加會讓所有進度堆到結束才吐出，
         # 前端整段時間只看得到「轉錄中」（2026-08-02 實測 21 分鐘音檔踩到）
         mlx_prompt = "以下是繁體中文的內容，請加上標點符號。" if language == "Chinese" else ""
@@ -149,10 +152,11 @@ def run_whisper(audio_path: Path, work_dir: Path, language: str = "Chinese",
     cmd = [
         "whisper", str(audio_path),
         "--model", "turbo",
-        "--language", language,
         "--output_format", "all",
         "--output_dir", str(work_dir),
     ]
+    if language != "auto":        # auto 就不指定，讓 whisper 自行偵測
+        cmd += ["--language", language]
     if prompt:
         cmd += ["--initial_prompt", prompt]
 
@@ -173,7 +177,7 @@ def run_whisper(audio_path: Path, work_dir: Path, language: str = "Chinese",
 
 
 def transcribe_and_segment(audio_path: Path, work_dir: Path, cfg: dict,
-                            language: str = "Chinese", phase_cb=None) -> tuple:
+                            language: str = "auto", phase_cb=None) -> tuple:
     """whisper 轉錄 → 用 srt 時間戳跑 segment.py 合併成每約 200 字一個 [MM:SS]。
 
     回傳 (plain_transcript_text, segmented_text_with_timestamps)。
@@ -192,7 +196,10 @@ def transcribe_and_segment(audio_path: Path, work_dir: Path, cfg: dict,
     # whisper 對中國口音／用語的內容常直接吐簡體（這條路徑不經 AI，summarize 的
     # 繁體守門管不到）→ 補 OpenCC 轉繁。2026-08-02 實測「納瓦爾原則」那支逐字稿
     # 出現「没有想過／视频／制造」等簡繁混雜。
-    if language == "Chinese":
+    # 自動偵測語言後，不能再用參數判斷要不要轉繁——改看輸出內容實際有多少中日韓字。
+    # 英文逐字稿不該經過 OpenCC（無作用但多花時間），中文才轉。
+    cjk = len(re.findall(r"[\u4e00-\u9fff]", plain_text[:3000]))
+    if cjk > 30:
         from converters.summarize import to_traditional
         plain_text = to_traditional(plain_text)
         segmented = to_traditional(segmented)

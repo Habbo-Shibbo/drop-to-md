@@ -24,7 +24,7 @@ def main():
     result = mlx_whisper.transcribe(
         audio_path,
         path_or_hf_repo=MODEL_REPO,
-        language=language,
+        language=language or None,   # 空字串＝讓模型自行偵測語言
         initial_prompt=initial_prompt or None,
         verbose=True,          # 逐段印出，讓呼叫端解析進度
     )

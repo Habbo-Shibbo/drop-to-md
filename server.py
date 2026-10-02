@@ -545,6 +545,48 @@ class Handler(BaseHTTPRequestHandler):
                     threading.Thread(target=_worker, daemon=True).start()
                 return self._send(200, {"jobId": job_id})
 
+            if path == "/api/vocab":
+                b = self._body_json()
+                source_md = (b.get("sourceMd") or "").strip()
+                if not source_md:
+                    return self._send(400, {"error": "缺少 sourceMd（來源檔名）"})
+                src_path = OUTPUTS_DIR / Path(source_md).name
+                if not src_path.is_file():
+                    return self._send(400, {"error": f"找不到來源檔：{source_md}"})
+                source_text = src_path.read_text(encoding="utf-8")
+                source_char_count = len(re.sub(r"\s", "", source_text))
+
+                cfg = load_config()
+                key = f"vocab:{source_md}"
+                job_id, is_new = start_job(key)
+                if not is_new:
+                    return self._send(200, {"jobId": job_id})
+
+                WORK_DIR.mkdir(parents=True, exist_ok=True)
+                input_path = WORK_DIR / f"vocab-input-{job_id}.txt"
+                input_path.write_text(source_text, encoding="utf-8")
+                output_rel = f"work/vocab-output-{job_id}.md"
+
+                def _worker(job_id=job_id, input_path=input_path, output_rel=output_rel,
+                            cfg=cfg, source_md=source_md, source_char_count=source_char_count):
+                    try:
+                        params = {
+                            "source_path": str(input_path.relative_to(ROOT)),
+                            "output_path": output_rel,
+                        }
+                        content = run_prompt_to_file(
+                            "vocab_extract.txt", params, output_rel, cfg, source_char_count,
+                            phase_cb=lambda p: set_job_phase(job_id, p),
+                        )
+                        stem = safe_stem(source_md[:-3] if source_md.endswith(".md") else source_md)
+                        out_name = f"{stem}-vocab.md"
+                        (OUTPUTS_DIR / out_name).write_text(content, encoding="utf-8")
+                        finish_job(job_id, {"content": content, "outputMd": out_name})
+                    except Exception as e:
+                        fail_job(job_id, str(e))
+                threading.Thread(target=_worker, daemon=True).start()
+                return self._send(200, {"jobId": job_id})
+
             if path == "/api/update-markitdown":
                 b = self._body_json()
                 rollback_to = (b.get("rollbackTo") or "").strip() or None

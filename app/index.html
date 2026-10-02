@@ -96,6 +96,8 @@
   .summary-panel { border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-top:10px;
                     background:#fff; }
   .summary-panel.disabled { opacity:.5; pointer-events:none; }
+  .vocab-block { margin-top:16px; padding-top:14px; border-top:1px dashed var(--line); }
+  .vocab-hint { font-size:0.85rem; color:var(--muted); line-height:1.6; margin-bottom:8px; }
   .summary-row { margin:10px 0; }
   .summary-row label { display:block; font-size:0.88rem; color:var(--muted); margin-bottom:4px; }
   .summary-row select, .summary-row input[type=text] {
@@ -410,6 +412,16 @@
         <div class="fauxbar"><i id="sum-progress-fill"></i></div>
       </div>
       <div class="status-msg" id="sum-status"></div>
+
+      <div class="vocab-block">
+        <div class="vocab-hint">英文內容可以另外整理單字表（B2 以上，含多義與例句）</div>
+        <button class="btn secondary" id="vocab-go" disabled>重點英文單字翻譯</button>
+        <div class="fauxbar-wrap" id="vocab-progress">
+          <div class="fauxbar-label" id="vocab-progress-lb">整理單字中…</div>
+          <div class="fauxbar"><i id="vocab-progress-fill"></i></div>
+        </div>
+        <div class="status-msg" id="vocab-status"></div>
+      </div>
     </div>
     <h3 class="sub-title">技術棧（本地／雲端）</h3>
     <table class="tech-table">
@@ -772,6 +784,7 @@ function loadSourceResultIntoUI(name, content, meta, sourceLabel) {
 
   document.getElementById("summary-panel").classList.remove("disabled");
   document.getElementById("sum-go").disabled = false;
+  document.getElementById("vocab-go").disabled = false;
   loadRecentOutputs();
 }
 
@@ -1191,6 +1204,58 @@ document.getElementById("sum-go").addEventListener("click", async () => {
   }
 });
 
+// ---------- 重點英文單字翻譯 ----------
+document.getElementById("vocab-go").addEventListener("click", async () => {
+  const srcDoc = getDoc(STATE.midDocId);
+  if (!srcDoc) { setStatus("vocab-status", "還沒有可整理的內容。", true); return; }
+  if (!srcDoc.savedPath && srcDoc.kind === "summary") {
+    setStatus("vocab-status", "這份還沒存檔——先在右欄存檔才能整理單字。", true);
+    return;
+  }
+  const sourceMd = srcDoc.savedPath || (srcDoc.filename + ".md");
+
+  setStatus("vocab-status", "");
+  const btn = document.getElementById("vocab-go");
+  btn.disabled = true;
+  const bar = fauxBar("vocab-progress", 45, "整理單字中", "vocab-status");
+  try {
+    const r = await fetchJson("/api/vocab", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sourceMd }),
+    });
+    const result = await pollJob(r.jobId, bar, "vocab-status");
+    bar.done();
+    const savedName = result.outputMd || null;
+    const vid = addDoc({
+      kind: "summary",            // 走同一種文件類型，右欄存檔／複製都能用
+      label: srcDoc.label + " · 重點單字",
+      filename: srcDoc.filename + "-vocab",
+      content: result.content,
+      sourceLabel: "英文單字表（B2 以上）",
+      meta: srcDoc.meta
+        ? { videoUrl: srcDoc.meta.videoUrl || null, origin: srcDoc.meta.origin || null }
+        : null,
+    });
+    if (savedName) {
+      const d = getDoc(vid);
+      if (d) d.savedPath = savedName;
+    }
+    selectMidDoc(vid);
+    if (savedName) {
+      loadRecentOutputs();
+      setStatus("vocab-status", "單字表已產生並存檔：" + savedName);
+      STATE.lastSavedName = savedName;
+    } else {
+      setStatus("vocab-status", "單字表已產生，顯示於中欄。");
+    }
+  } catch (e) {
+    bar.fail("整理單字失敗：" + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 // ---------- 編輯區 ----------
 document.getElementById("edit-area").addEventListener("input", () => {
   updateWordCount();
@@ -1522,6 +1587,7 @@ async function openOutputFile(name) {
     selectRightDoc(id);
     document.getElementById("summary-panel").classList.remove("disabled");
     document.getElementById("sum-go").disabled = false;
+    document.getElementById("vocab-go").disabled = false;
   } catch (e) {
     setStatus("save-status", "載入失敗：" + e.message, true);
   }
