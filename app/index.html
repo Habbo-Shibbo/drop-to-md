@@ -77,6 +77,12 @@
     animation:fauxbar-move .8s linear infinite;
   }
   @keyframes fauxbar-move { from { background-position:0 0; } to { background-position:28px 0; } }
+  .yt-range { margin:8px 0 4px; font-size:0.9rem; }
+  .yt-range label { display:inline-block; margin-right:12px; cursor:pointer; }
+  .yt-range-custom { display:flex; align-items:center; gap:6px; margin-top:8px; }
+  .yt-range-custom input { flex:1; min-width:0; font-size:0.92rem; padding:7px 9px;
+                           border:1px solid var(--line); border-radius:8px; }
+  .yt-range-note { font-size:0.82rem; color:var(--accent); margin-top:6px; }
   .fauxbar { height:10px; background:#e6e3dc; border-radius:6px; overflow:hidden; margin:10px 0 4px; }
   .fauxbar > i { display:block; height:100%; width:0; background:var(--accent);
                  border-radius:6px; transition:width .4s linear; }
@@ -329,6 +335,17 @@
     <div class="yt-row">
       <input type="text" id="yt-url" placeholder="貼上 YouTube 網址…">
       <button class="btn secondary" id="yt-go">轉換</button>
+    </div>
+    <div class="yt-range">
+      <label><input type="radio" name="yt-range" value="all" checked> 整支影片</label>
+      <label><input type="radio" name="yt-range" value="first10"> 只要前 10 分鐘</label>
+      <label><input type="radio" name="yt-range" value="custom"> 指定範圍</label>
+      <div class="yt-range-custom" id="yt-range-custom" style="display:none;">
+        <input type="text" id="yt-range-start" placeholder="開始 2:30">
+        <span>到</span>
+        <input type="text" id="yt-range-end" placeholder="結束 8:00（空白＝到片尾）">
+      </div>
+      <div class="yt-range-note" id="yt-range-note" style="display:none;"></div>
     </div>
     <div class="fauxbar-wrap" id="yt-progress">
       <div class="fauxbar-label" id="yt-progress-lb">處理中…</div>
@@ -915,7 +932,7 @@ document.getElementById("pick-btn").addEventListener("click", async () => {
 });
 
 // ---------- YouTube ----------
-const YT = { url: "", title: "", useWhisper: false, foreignLikely: false, durationSec: 0, whisperLang: "auto" };
+const YT = { url: "", title: "", useWhisper: false, foreignLikely: false, durationSec: 0, whisperLang: "auto", startSec: 0, endSec: 0 };
 // 轉錄速度倍率（相對影片長度）。2026-08-02 實測 3 分鐘音檔：
 // mlx-whisper（Apple GPU）14 秒 ≈ 0.08 倍；openai-whisper（CPU）184 秒 ≈ 0.9 倍。
 // 啟動時由 /api/config 的 whisperEngine 決定用哪個，estimate 才不會嚴重高估。
@@ -985,7 +1002,11 @@ function currentSubtitleMode() {
 document.getElementById("yt-go").addEventListener("click", async () => {
   const url = document.getElementById("yt-url").value.trim();
   if (!url) { setStatus("yt-status", "請先貼上 YouTube 網址。", true); return; }
+  const rng = currentRange();
+  if (rng.error) { setStatus("yt-status", rng.error, true); return; }
   ytReset();
+  YT.startSec = rng.startSec;
+  YT.endSec = rng.endSec;
   LAST_YT_ACTION = { type: "probe" };
   const bar = fauxBar("yt-progress", 12, "抓取字幕中", "yt-status");
   try {
@@ -1060,7 +1081,8 @@ async function ytConvert(mode) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url: YT.url, mode, useWhisper: YT.useWhisper, subtitleMode,
-                             whisperLang: YT.whisperLang || "auto" }),
+                             whisperLang: YT.whisperLang || "auto",
+                             startSec: YT.startSec || 0, endSec: YT.endSec || 0 }),
     });
     // 長任務 async 化（Phase 10）：立即拿到 jobId，輪詢真實階段（下載音軌／Whisper
     // 轉錄中／AI 整理中…），fauxBar 的文案改用 job 回報的 phase，不再是猜的固定字串
@@ -1221,6 +1243,56 @@ document.getElementById("sum-go").addEventListener("click", async () => {
     btn.disabled = false;
   }
 });
+
+// ---------- YouTube 時間範圍 ----------
+// 接受 "90"（秒）、"2:30"（分:秒）、"1:02:30"（時:分:秒）
+function parseTimeInput(v) {
+  v = (v || "").trim();
+  if (!v) return 0;
+  const parts = v.split(":").map(x => Number(x.trim()));
+  if (parts.some(n => isNaN(n) || n < 0)) return NaN;
+  if (parts.length === 1) return parts[0];
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return NaN;
+}
+
+function fmtSec(sec) {
+  sec = Math.round(sec);
+  return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
+}
+
+function currentRange() {
+  const pick = document.querySelector('input[name="yt-range"]:checked');
+  const mode = pick ? pick.value : "all";
+  if (mode === "all") return { startSec: 0, endSec: 0 };
+  if (mode === "first10") return { startSec: 0, endSec: 600 };
+  const a = parseTimeInput(document.getElementById("yt-range-start").value);
+  const b = parseTimeInput(document.getElementById("yt-range-end").value);
+  if (isNaN(a) || isNaN(b)) return { error: "時間格式看不懂，請用 2:30 或 150 這種寫法。" };
+  if (b && b <= a) return { error: "結束時間要晚於開始時間。" };
+  return { startSec: a, endSec: b };
+}
+
+function refreshRangeNote() {
+  const note = document.getElementById("yt-range-note");
+  const pick = document.querySelector('input[name="yt-range"]:checked');
+  const mode = pick ? pick.value : "all";
+  document.getElementById("yt-range-custom").style.display = mode === "custom" ? "flex" : "none";
+  if (mode === "all") { note.style.display = "none"; return; }
+  const r = currentRange();
+  note.style.display = "block";
+  note.textContent = r.error
+    ? r.error
+    : "只處理 " + fmtSec(r.startSec) + "–" + (r.endSec ? fmtSec(r.endSec) : "片尾") +
+      "；摘要與單字也只會根據這段內容。";
+}
+
+for (const el of document.querySelectorAll('input[name="yt-range"]')) {
+  el.addEventListener("change", refreshRangeNote);
+}
+document.getElementById("yt-range-start").addEventListener("input", refreshRangeNote);
+document.getElementById("yt-range-end").addEventListener("input", refreshRangeNote);
 
 // ---------- 重點英文單字翻譯 ----------
 document.getElementById("vocab-go").addEventListener("click", async () => {

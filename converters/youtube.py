@@ -184,6 +184,52 @@ def parse_vtt(vtt_path: Path) -> list:
     return cues
 
 
+def range_tag(start_sec: float = 0, end_sec: float = 0) -> str:
+    """區間標記，用在檔名與標頭：沒指定回空字串。"""
+    if not start_sec and not end_sec:
+        return ""
+    def mmss(x):
+        x = int(x)
+        return f"{x // 60}m{x % 60:02d}s"
+    return f"-{mmss(start_sec)}到{mmss(end_sec) if end_sec else '結束'}"
+
+
+def range_label(start_sec: float = 0, end_sec: float = 0) -> str:
+    """給人看的區間說明，放進產出檔的標頭。"""
+    if not start_sec and not end_sec:
+        return ""
+    def mmss(x):
+        x = int(x)
+        return f"{x // 60}:{x % 60:02d}"
+    return f"（只擷取 {mmss(start_sec)}–{mmss(end_sec) if end_sec else '結束'} 這段）"
+
+
+def _hms_to_sec(hms: str) -> float:
+    """"HH:MM:SS" → 秒。"""
+    parts = [float(x) for x in hms.split(":")]
+    while len(parts) < 3:
+        parts.insert(0, 0.0)
+    return parts[0] * 3600 + parts[1] * 60 + parts[2]
+
+
+def filter_cues_by_range(cues: list, start_sec: float = 0, end_sec: float = 0) -> list:
+    """只留下落在指定區間內的字幕。
+
+    字幕本身就帶時間軸，不必剪檔，直接篩掉區間外的即可；時間標記維持原影片的值。
+    """
+    if not start_sec and not end_sec:
+        return cues
+    out = []
+    for c in cues:
+        t = _hms_to_sec(c["start"])
+        if t < start_sec:
+            continue
+        if end_sec and t > end_sec:
+            break
+        out.append(c)
+    return out
+
+
 def dedup_cues(cues: list) -> list:
     """自動字幕去重：YouTube 自動字幕常見「滾動式」重疊——下一段字幕的文字是
     上一段的延續，且前一段整段或大部分文字會重複出現在下一段開頭。
@@ -317,7 +363,7 @@ def _noop_phase(_phase):
 
 
 def convert(url: str, mode: str, work_dir: Path, outputs_dir: Path, cfg: dict,
-             whisper_lang: str = "auto",
+             whisper_lang: str = "auto", start_sec: float = 0, end_sec: float = 0,
             use_whisper: bool = False, subtitle_mode: str = "original",
             phase_cb=None) -> dict:
     """POST /api/youtube/convert 核心邏輯。回 {outputMd, content, meta}。
@@ -359,11 +405,16 @@ def convert(url: str, mode: str, work_dir: Path, outputs_dir: Path, cfg: dict,
         if not use_whisper:
             raise RuntimeError("這支影片沒有可用字幕（官方／自動皆無）。")
         return _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg,
-                                     whisper_lang=whisper_lang, phase_cb=phase_cb)
+                                     whisper_lang=whisper_lang, phase_cb=phase_cb,
+                                     start_sec=start_sec, end_sec=end_sec)
 
     cues = parse_vtt(vtt_path)
     if source == "auto-subs":
         cues = dedup_cues(cues)
+    if start_sec or end_sec:
+        cues = filter_cues_by_range(cues, start_sec, end_sec)
+        if not cues:
+            raise RuntimeError("指定的時間範圍內沒有字幕內容，請確認範圍是否超出影片長度。")
 
     subtitle_text = build_subtitle_text(cues)
     char_count = len(re.sub(r"\s", "", subtitle_text))
@@ -384,12 +435,14 @@ def convert(url: str, mode: str, work_dir: Path, outputs_dir: Path, cfg: dict,
         subtitle_rel_path=str(subtitle_path.relative_to(ROOT)),
         char_count=char_count, work_dir=work_dir, outputs_dir=outputs_dir, cfg=cfg,
         meta_source=source, template_override=template_override,
-        filename_suffix="-translated" if template_override else "",
+        filename_suffix=("-translated" if template_override else "") + range_tag(start_sec, end_sec),
+        range_note=range_label(start_sec, end_sec),
     )
 
 
 def _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg,
-                          whisper_lang="auto", phase_cb=None):
+                          whisper_lang="auto", phase_cb=None,
+                          start_sec=0, end_sec=0):
     """無字幕分支：下載音軌→whisper 逐字稿（純規則加時間軸，不經 AI；符合 D 管線）。
 
     summary 模式在無字幕＋whisper 情境下，一樣可以把 whisper 逐字稿當「字幕」送進
@@ -404,12 +457,15 @@ def _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg,
     phase_cb("Whisper 轉錄中")
     transcript_text, segmented_text = transcribe_and_segment(mp3_path, work_dir, cfg,
                                                               language=whisper_lang,
+                                                              start_sec=start_sec, end_sec=end_sec,
                                                               phase_cb=phase_cb)
 
     char_count = len(re.sub(r"\s", "", transcript_text))
     if mode == "transcript":
-        out_path = outputs_dir / f"{slugify(title)}.transcript.md"
-        header = f"# {title}\n\n來源：{url}（字幕來源：{SOURCE_LABEL['whisper']}）\n\n## 逐字稿\n\n"
+        out_path = outputs_dir / f"{slugify(title)}.transcript{range_tag(start_sec, end_sec)}.md"
+        note = range_label(start_sec, end_sec)
+        header = (f"# {title}\n\n來源：{url}（字幕來源：{SOURCE_LABEL['whisper']}）"
+                  f"{note}\n\n## 逐字稿\n\n")
         content = header + segmented_text
         out_path.write_text(content, encoding="utf-8")
         return {
@@ -433,15 +489,15 @@ def _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg,
 
 def _run_ai_stage(mode, vid, title, video_url, source_label, subtitle_rel_path, char_count,
                    work_dir, outputs_dir, cfg, meta_source, template_override=None,
-                   filename_suffix=""):
+                   filename_suffix="", range_note=""):
     template_name = template_override or PROMPT_BY_MODE[mode]
     stem = slugify(title)
-    output_rel = f"work/{vid}.{mode}-output.md"
+    output_rel = f"work/{vid}.{mode}{filename_suffix}-output.md"
     params = {
         "subtitle_path": subtitle_rel_path,
         "title": title,
         "video_url": video_url,
-        "source": source_label,
+        "source": source_label + range_note,   # 讓產出的來源說明寫明只取了哪一段
         "output_path": output_rel,
     }
     content = run_prompt_to_file(template_name, params, output_rel, cfg, char_count)

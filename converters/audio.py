@@ -97,6 +97,49 @@ def _stream_progress(proc, total: float, phase_cb, engine_label: str):
     return lines
 
 
+def clip_audio(src: Path, work_dir: Path, start_sec: float, end_sec: float = 0) -> Path:
+    """剪出指定區間的音檔，回傳新檔路徑。
+
+    只轉需要的那一段，Whisper 的工作量按比例減少——10 分鐘的片段不必等整支兩小時跑完。
+    用 -c copy 直接複製串流，不重新編碼，所以幾乎瞬間完成。
+    """
+    work_dir.mkdir(parents=True, exist_ok=True)
+    tag = f"{int(start_sec)}-{int(end_sec) if end_sec else 'end'}"
+    out = work_dir / f"{src.stem}.clip{tag}{src.suffix}"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-ss", str(start_sec), "-i", str(src)]
+    if end_sec and end_sec > start_sec:
+        cmd += ["-t", str(end_sec - start_sec)]
+    cmd += ["-c", "copy", str(out)]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    if proc.returncode != 0 or not out.exists():
+        raise RuntimeError("剪輯音檔失敗：\n" + (proc.stderr or "")[-500:])
+    return out
+
+
+def shift_srt(srt_text: str, offset_sec: float) -> str:
+    """把 srt 的時間軸整體後移 offset 秒。
+
+    剪輯過的音檔，Whisper 給的時間是從 0 開始；加回起點才會對應原影片的時間，
+    使用者拿著 [12:34] 回影片裡才找得到。
+    """
+    if not offset_sec:
+        return srt_text
+
+    def _shift(m):
+        def conv(h, mi, sec, ms):
+            total = int(h) * 3600 + int(mi) * 60 + int(sec) + int(ms) / 1000 + offset_sec
+            hh = int(total // 3600)
+            mm = int((total % 3600) // 60)
+            ss = int(total % 60)
+            mmm = int(round((total - int(total)) * 1000))
+            return f"{hh:02d}:{mm:02d}:{ss:02d},{mmm:03d}"
+        return conv(*m.groups()[:4]) + " --> " + conv(*m.groups()[4:])
+
+    return re.sub(
+        r"(\d{2}):(\d{2}):(\d{2}),(\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2}),(\d{3})",
+        _shift, srt_text)
+
+
 def run_whisper(audio_path: Path, work_dir: Path, language: str = "auto",
                  timeout: int = 7200, phase_cb=None, cfg: dict = None) -> dict:
     """本機語音轉文字，輸出 txt＋srt 到 work_dir。回 {txt_path, srt_path, engine}。
@@ -177,17 +220,26 @@ def run_whisper(audio_path: Path, work_dir: Path, language: str = "auto",
 
 
 def transcribe_and_segment(audio_path: Path, work_dir: Path, cfg: dict,
-                            language: str = "auto", phase_cb=None) -> tuple:
+                            language: str = "auto", phase_cb=None,
+                            start_sec: float = 0, end_sec: float = 0) -> tuple:
     """whisper 轉錄 → 用 srt 時間戳跑 segment.py 合併成每約 200 字一個 [MM:SS]。
+
+    start_sec／end_sec：只轉這個區間（秒）。剪過的音檔 Whisper 從 0 計時，
+    輸出前會把時間軸加回起點，使用者看到的 [MM:SS] 仍對應原影片。
 
     回傳 (plain_transcript_text, segmented_text_with_timestamps)。
     """
+    if start_sec or end_sec:
+        if phase_cb:
+            phase_cb(f"剪出 {_mmss(start_sec)}–{_mmss(end_sec) if end_sec else '結束'} 的片段")
+        audio_path = clip_audio(audio_path, work_dir, start_sec, end_sec)
+
     result = run_whisper(audio_path, work_dir, language=language, phase_cb=phase_cb, cfg=cfg)
     plain_text = result["txt_path"].read_text(encoding="utf-8").strip()
 
-
     if result["srt_path"]:
         srt_text = result["srt_path"].read_text(encoding="utf-8")
+        srt_text = shift_srt(srt_text, start_sec)   # 時間軸對回原影片
         cues = parse_srt(srt_text)
         segmented = segment_with_timestamps(cues, target_chars=200)
     else:
