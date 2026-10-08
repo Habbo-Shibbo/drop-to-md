@@ -459,7 +459,44 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"jobId": job_id})
 
             if path == "/api/update-ytdlp":
-                proc = subprocess.run(["brew", "upgrade", "yt-dlp"], capture_output=True, text=True, timeout=180)
+                # 先比對版本：已經是最新就不要讓使用者空等一輪 brew
+                # （2026-10-08 實測：yt-dlp 已是最新，更新鈕仍跑了 180 秒才逾時）
+                cur = ""
+                try:
+                    v = subprocess.run(["yt-dlp", "--version"], capture_output=True,
+                                        text=True, timeout=30)
+                    cur = (v.stdout or "").strip()
+                except Exception:
+                    pass
+                latest = ""
+                try:
+                    info = subprocess.run(["brew", "info", "--json=v2", "yt-dlp"],
+                                           capture_output=True, text=True, timeout=120)
+                    if info.returncode == 0:
+                        data = json.loads(info.stdout)["formulae"][0]
+                        latest = data["versions"]["stable"]
+                except Exception:
+                    pass
+
+                def _norm(x):
+                    return ".".join(str(int(p)) for p in x.split(".") if p.isdigit())
+
+                if cur and latest and _norm(cur) == _norm(latest):
+                    return self._send(200, {
+                        "ok": True, "alreadyLatest": True, "version": cur,
+                        "message": f"yt-dlp 已經是最新版（{cur}），問題不在這裡。",
+                    })
+
+                # brew 可能要更新索引、下載套件，180 秒常常不夠
+                try:
+                    proc = subprocess.run(["brew", "upgrade", "yt-dlp"],
+                                           capture_output=True, text=True, timeout=900)
+                except subprocess.TimeoutExpired:
+                    return self._send(500, {
+                        "ok": False,
+                        "error": "brew 更新超過 15 分鐘仍未完成。請在終端機自己跑一次："
+                                 "brew upgrade yt-dlp",
+                    })
                 ok = proc.returncode == 0
                 return self._send(200 if ok else 500, {
                     "ok": ok,

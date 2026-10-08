@@ -1104,7 +1104,13 @@ document.getElementById("yt-update-btn").addEventListener("click", async () => {
   btn.disabled = true; btn.textContent = "更新中…";
   try {
     const r = await fetchJson("/api/update-ytdlp", { method: "POST" });
-    setStatus("yt-status", "yt-dlp 更新完成，請再試一次。");
+    if (r.alreadyLatest) {
+      // 已是最新還叫人更新只是浪費時間——直接說清楚問題不在這裡
+      setStatus("yt-status", r.message +
+        "\n可能是影片本身無法存取（私人、已刪除、地區限制），或網址有誤。", true);
+    } else {
+      setStatus("yt-status", "yt-dlp 更新完成，請再試一次。");
+    }
     document.getElementById("yt-update-row").style.display = "none";
   } catch (e) {
     setStatus("yt-status", "更新失敗：" + e.message, true);
