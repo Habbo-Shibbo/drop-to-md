@@ -25,6 +25,10 @@ def main():
         audio_path,
         path_or_hf_repo=MODEL_REPO,
         language=language or None,   # 空字串＝讓模型自行偵測語言
+        # Whisper 預設會參考自己前一段的輸出來預測下一段，一旦在靜音或片尾音卡住
+        # 就會無限重複同一個詞（實測吐出「遊遊遊」「waters waters」「необ необ」）。
+        # 關掉這個回饋迴圈是官方建議的解法，代價是跨段落的上下文稍弱，值得。
+        condition_on_previous_text=False,
         initial_prompt=initial_prompt or None,
         verbose=True,          # 逐段印出，讓呼叫端解析進度
     )

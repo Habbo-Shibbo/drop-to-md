@@ -97,6 +97,33 @@ def _stream_progress(proc, total: float, phase_cb, engine_label: str):
     return lines
 
 
+def collapse_repetitions(text: str, max_repeat: int = 3) -> str:
+    """把連續重複超過 max_repeat 次的同一個詞收斂掉。
+
+    關掉 condition_on_previous_text 已能擋掉絕大多數重複迴圈，這是第二道保險：
+    萬一仍有殘留，至少不會讓使用者看到整頁同一個詞。
+    只處理「連續完全相同」的情形，正常語句（如 very very good）不受影響。
+    """
+    def _fix(segment: str) -> str:
+        words = segment.split()
+        if len(words) < max_repeat * 2:
+            return segment
+        out, run, prev = [], 0, None
+        for w in words:
+            if w == prev:
+                run += 1
+                if run >= max_repeat:
+                    continue          # 超過上限就不再收錄
+            else:
+                run = 1
+                prev = w
+            out.append(w)
+        return " ".join(out)
+
+    # 逐行處理，保留原本的換行與時間標記結構
+    return "\n".join(_fix(line) for line in text.split("\n"))
+
+
 def clip_audio(src: Path, work_dir: Path, start_sec: float, end_sec: float = 0) -> Path:
     """剪出指定區間的音檔，回傳新檔路徑。
 
@@ -250,6 +277,9 @@ def transcribe_and_segment(audio_path: Path, work_dir: Path, cfg: dict,
     # 出現「没有想過／视频／制造」等簡繁混雜。
     # 自動偵測語言後，不能再用參數判斷要不要轉繁——改看輸出內容實際有多少中日韓字。
     # 英文逐字稿不該經過 OpenCC（無作用但多花時間），中文才轉。
+    plain_text = collapse_repetitions(plain_text)
+    segmented = collapse_repetitions(segmented)
+
     cjk = len(re.findall(r"[\u4e00-\u9fff]", plain_text[:3000]))
     if cjk > 30:
         from converters.summarize import to_traditional
