@@ -408,7 +408,8 @@ def convert(url: str, mode: str, work_dir: Path, outputs_dir: Path, cfg: dict,
             raise RuntimeError("這支影片沒有可用字幕（官方／自動皆無）。")
         return _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg,
                                      whisper_lang=whisper_lang, phase_cb=phase_cb,
-                                     start_sec=start_sec, end_sec=end_sec)
+                                     start_sec=start_sec, end_sec=end_sec,
+                                     subtitle_mode=subtitle_mode)
 
     cues = parse_vtt(vtt_path)
     if source == "auto-subs":
@@ -447,12 +448,17 @@ def convert(url: str, mode: str, work_dir: Path, outputs_dir: Path, cfg: dict,
 
 def _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg,
                           whisper_lang="auto", phase_cb=None,
-                          start_sec=0, end_sec=0):
+                          start_sec=0, end_sec=0, subtitle_mode="original"):
     """無字幕分支：下載音軌→whisper 逐字稿（純規則加時間軸，不經 AI；符合 D 管線）。
 
     summary 模式在無字幕＋whisper 情境下，一樣可以把 whisper 逐字稿當「字幕」送進
     AI 摘要 prompt；transcript 模式則直接沿用 audio.py 的 segment 輸出（whisper 已含標點，
-    不需要再標點）。外語字幕翻譯選項（issue 5）不適用於 whisper 逐字稿路徑。
+    不需要再標點）。
+
+    subtitle_mode="translate" / "bilingual"：2026-12-02 修正。原本這條路徑直接 return，
+    翻譯／對照選項只對「有字幕」的影片生效，但沒字幕的外語片才最需要翻譯（實測一支
+    中文新聞夾美議員英文訪談的片子，選了翻譯卻拿到純英文逐字稿）。現在改成把 whisper
+    的分段稿當字幕文字送進同一組 AI 模板，與字幕路徑共用產出與命名規則。
     """
     phase_cb = phase_cb or _noop_phase
     from converters.audio import download_audio_mp3, transcribe_and_segment
@@ -466,6 +472,25 @@ def _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg,
                                                               phase_cb=phase_cb)
 
     char_count = len(re.sub(r"\s", "", transcript_text))
+
+    if mode == "transcript" and subtitle_mode in ("translate", "bilingual"):
+        # 翻譯／中英對照：把含時間軸的分段稿當「字幕」送進 AI，與字幕路徑共用模板
+        subtitle_path = work_dir / f"{vid}.subtitle.txt"
+        subtitle_path.write_text(segmented_text, encoding="utf-8")
+        phase_cb("AI 整理中")
+        return _run_ai_stage(
+            mode="transcript", vid=vid, title=title, video_url=url,
+            source_label=SOURCE_LABEL["whisper"],
+            subtitle_rel_path=str(subtitle_path.relative_to(ROOT)),
+            char_count=char_count, work_dir=work_dir, outputs_dir=outputs_dir, cfg=cfg,
+            meta_source="whisper",
+            template_override=(TRANSCRIPT_TRANSLATE_TEMPLATE if subtitle_mode == "translate"
+                               else TRANSCRIPT_BILINGUAL_TEMPLATE),
+            filename_suffix=({"translate": "-translated", "bilingual": "-中英對照"}[subtitle_mode]
+                             + range_tag(start_sec, end_sec)),
+            range_note=range_label(start_sec, end_sec),
+        )
+
     if mode == "transcript":
         out_path = outputs_dir / f"{slugify(title)}.transcript{range_tag(start_sec, end_sec)}.md"
         note = range_label(start_sec, end_sec)
