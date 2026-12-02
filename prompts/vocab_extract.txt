@@ -9,8 +9,8 @@
 保留原文的段落與時間標記結構，在需要標註的字後面緊接著加括號中譯：
 
 ```
-[00:00] The company faced intense scrutiny（審查）from regulators after the
-merger（併購）collapsed. Executives were berated（嚴厲斥責）in the hearing.
+[00:00] The company faced intense scrutiny（審查） from regulators after the
+merger（併購） collapsed. Executives were berated（嚴厲斥責） in the hearing.
 
 ▸ fall through：（交易、計畫）告吹、沒談成。比 fail 更口語，專指原本快要成的事情最後沒成。
 ▸ keep it close to the family：留在自家人手上，指不讓外人介入。
@@ -20,7 +20,10 @@ merger（併購）collapsed. Executives were berated（嚴厲斥責）in the hea
 
 - **原文一字不改**：照抄全文，不翻譯整句、不改寫、不刪減、不摘要。
   只能補上括號中譯。
-- **括號緊接在該字後面**，中間不空格，用全形括號（）。
+- **括號緊接在該字後面**，字與括號之間不空格，用全形括號（）。
+  但**括號後面原本的空格要留著**：寫 `magnate（大亨） to build`，不要寫 `magnate（大亨）to build`，
+  否則把註解拿掉之後英文單字會黏在一起。若該字後面原本是標點（逗號、句點），
+  括號插在字與標點之間：`agenda（議程）.`
 - **只標 CEFR B2 以上的字**：跳過 good、people、important 這類不用查也懂的字。
   一個字在同一段裡重複出現時只標第一次。
 - 括號裡只寫**這個字在這句話裡的意思**，兩三個字就好，不要寫一長串。
@@ -39,7 +42,8 @@ merger（併購）collapsed. Executives were berated（嚴厲斥責）in the hea
 - 如果原文幾乎沒有英文（例如整篇是中文），就只回報一句
   「這份內容沒有需要標註的英文」，不要硬標。
 
-3. 開頭放一行標題與來源說明，然後是標註過的全文。
+3. 開頭沿用原文的結構：`# 標題（就地標註版）`、空行、原文那行「來源：…」、空行、
+   `## 逐字稿`、空行，然後是標註過的全文。原文沒有來源行就跳過該行。
 4. 用 Write 工具把結果寫到：{output_path}
 
 只做這四步，完成後回覆「已完成」即可。
