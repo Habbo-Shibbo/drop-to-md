@@ -357,8 +357,10 @@
         <span style="color:var(--muted); margin-right:8px;">逐字稿語言：</span>
         <label style="margin-right:14px; font-size:1rem;">
           <input type="radio" name="yt-subtitle-mode" value="original" checked> 原文整理</label>
-        <label style="font-size:1rem;">
+        <label style="margin-right:14px; font-size:1rem;">
           <input type="radio" name="yt-subtitle-mode" value="translate"> 翻譯成繁中</label>
+        <label style="font-size:1rem;">
+          <input type="radio" name="yt-subtitle-mode" value="bilingual"> 中英對照</label>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <button class="btn small" id="yt-summary-btn">AI 摘要</button>
@@ -872,7 +874,7 @@ async function convertPath(path, displayName) {
         "本機音檔／影片轉錄（Whisper）");
       setStatus("convert-status", "完成：" + result.outputMd);
     } catch (e) {
-      bar.fail("轉換失敗：" + e.message);
+      bar.fail("轉換失敗：" + friendlyError(e.message));
     }
     return;
   }
@@ -888,7 +890,7 @@ async function convertPath(path, displayName) {
     loadSourceResultIntoUI(r.outputMd, r.content, Object.assign({}, r.meta, { origin: name }));
     setStatus("convert-status", "完成：" + r.outputMd + (r.meta && r.meta.usedOcr ? "（已用 OCR）" : ""));
   } catch (e) {
-    bar.fail("轉換失敗：" + e.message);
+    bar.fail("轉換失敗：" + friendlyError(e.message));
   }
 }
 
@@ -1092,7 +1094,7 @@ async function ytConvert(mode) {
       YT_SOURCE_LABEL[(result.meta && result.meta.source) || ""] || "YouTube");
     setStatus("yt-status", "完成：" + result.outputMd);
   } catch (e) {
-    bar.fail("轉換失敗：" + e.message);
+    bar.fail("轉換失敗：" + friendlyError(e.message));
     showYtErrorRecovery(e.message);
   } finally {
     restoreGo();
@@ -1244,11 +1246,31 @@ document.getElementById("sum-go").addEventListener("click", async () => {
       setStatus("sum-status", "摘要已產生，顯示於中欄。要修改可在右欄「編輯對象」選它。");
     }
   } catch (e) {
-    bar.fail("摘要失敗：" + e.message);
+    bar.fail("摘要失敗：" + friendlyError(e.message));
   } finally {
     btn.disabled = false;
   }
 });
+
+// ---------- 錯誤訊息轉譯 ----------
+// 原始技術訊息（OAuth session expired…）使用者看不懂，也不知道下一步該做什麼。
+// 認得出來的狀況就換成可以照做的中文；認不出來的照原樣顯示，不要吞掉資訊。
+function friendlyError(msg) {
+  const m = String(msg || "");
+  if (/OAuth session expired|Failed to authenticate|not authenticated|Invalid API key/i.test(m)) {
+    return "Claude 登入已過期。請在終端機執行 claude 重新登入，完成後回來再按一次即可（不用重啟 app）。";
+  }
+  if (/rate limit|429|Too Many Requests/i.test(m)) {
+    return "被對方網站暫時限流了，等幾分鐘再試一次。";
+  }
+  if (/usage limit|quota|credit/i.test(m)) {
+    return "AI 額度用完了。等額度重置，或到 config.json 換一個模型。";
+  }
+  if (/Failed to fetch|NetworkError|ERR_CONNECTION/i.test(m)) {
+    return "連不上本機服務。drop-to-md 可能沒在跑——雙擊 drop-to-md.command 重新啟動。";
+  }
+  return m;
+}
 
 // ---------- YouTube 時間範圍 ----------
 // 接受 "90"（秒）、"2:30"（分:秒）、"1:02:30"（時:分:秒）
@@ -1346,7 +1368,7 @@ document.getElementById("vocab-go").addEventListener("click", async () => {
       setStatus("vocab-status", "單字表已產生，顯示於中欄。");
     }
   } catch (e) {
-    bar.fail("整理單字失敗：" + e.message);
+    bar.fail("整理單字失敗：" + friendlyError(e.message));
   } finally {
     btn.disabled = false;
   }

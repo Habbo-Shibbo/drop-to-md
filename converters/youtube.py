@@ -350,6 +350,8 @@ PROMPT_BY_MODE = {
 # 外語字幕逐字稿的翻譯模式模板（issue 5）：只在 mode="transcript" 且
 # subtitle_mode="translate" 時取代 PROMPT_BY_MODE["transcript"]。
 TRANSCRIPT_TRANSLATE_TEMPLATE = "transcript_translate.txt"
+# subtitle_mode="bilingual"：一行原文、一行中文的對照稿
+TRANSCRIPT_BILINGUAL_TEMPLATE = "transcript_bilingual.txt"
 
 SOURCE_LABEL = {
     "subs": "YouTube 官方字幕",
@@ -427,6 +429,8 @@ def convert(url: str, mode: str, work_dir: Path, outputs_dir: Path, cfg: dict,
     template_override = None
     if mode == "transcript" and subtitle_mode == "translate":
         template_override = TRANSCRIPT_TRANSLATE_TEMPLATE
+    elif mode == "transcript" and subtitle_mode == "bilingual":
+        template_override = TRANSCRIPT_BILINGUAL_TEMPLATE
 
     phase_cb("AI 整理中")
     return _run_ai_stage(
@@ -435,7 +439,8 @@ def convert(url: str, mode: str, work_dir: Path, outputs_dir: Path, cfg: dict,
         subtitle_rel_path=str(subtitle_path.relative_to(ROOT)),
         char_count=char_count, work_dir=work_dir, outputs_dir=outputs_dir, cfg=cfg,
         meta_source=source, template_override=template_override,
-        filename_suffix=("-translated" if template_override else "") + range_tag(start_sec, end_sec),
+        filename_suffix=({"translate": "-translated", "bilingual": "-中英對照"}.get(subtitle_mode, ""))
+                        + range_tag(start_sec, end_sec),
         range_note=range_label(start_sec, end_sec),
     )
 
