@@ -437,10 +437,10 @@
       <div class="status-msg" id="sum-status"></div>
 
       <div class="vocab-block">
-        <div class="vocab-hint">英文內容可以另外整理單字表（B2 以上，含多義與例句）</div>
-        <button class="btn secondary" id="vocab-go" disabled>重點英文單字翻譯</button>
+        <div class="vocab-hint">英文內容可以產生「就地標註版」：難字後面直接加中譯，片語說明放段落下方</div>
+        <button class="btn secondary" id="vocab-go" disabled>英文難字就地標註</button>
         <div class="fauxbar-wrap" id="vocab-progress">
-          <div class="fauxbar-label" id="vocab-progress-lb">整理單字中…</div>
+          <div class="fauxbar-label" id="vocab-progress-lb">標註英文難字中…</div>
           <div class="fauxbar"><i id="vocab-progress-fill"></i></div>
         </div>
         <div class="status-msg" id="vocab-status"></div>
@@ -1325,9 +1325,9 @@ document.getElementById("yt-range-end").addEventListener("input", refreshRangeNo
 // ---------- 重點英文單字翻譯 ----------
 document.getElementById("vocab-go").addEventListener("click", async () => {
   const srcDoc = getDoc(STATE.midDocId);
-  if (!srcDoc) { setStatus("vocab-status", "還沒有可整理的內容。", true); return; }
+  if (!srcDoc) { setStatus("vocab-status", "還沒有可標註的內容。", true); return; }
   if (!srcDoc.savedPath && srcDoc.kind === "summary") {
-    setStatus("vocab-status", "這份還沒存檔——先在右欄存檔才能整理單字。", true);
+    setStatus("vocab-status", "這份還沒存檔——先在右欄存檔才能標註。", true);
     return;
   }
   const sourceMd = srcDoc.savedPath || (srcDoc.filename + ".md");
@@ -1335,7 +1335,7 @@ document.getElementById("vocab-go").addEventListener("click", async () => {
   setStatus("vocab-status", "");
   const btn = document.getElementById("vocab-go");
   btn.disabled = true;
-  const bar = fauxBar("vocab-progress", 45, "整理單字中", "vocab-status");
+  const bar = fauxBar("vocab-progress", 60, "標註英文難字中", "vocab-status");
   try {
     const r = await fetchJson("/api/vocab", {
       method: "POST",
@@ -1347,10 +1347,10 @@ document.getElementById("vocab-go").addEventListener("click", async () => {
     const savedName = result.outputMd || null;
     const vid = addDoc({
       kind: "summary",            // 走同一種文件類型，右欄存檔／複製都能用
-      label: srcDoc.label + " · 重點單字",
-      filename: srcDoc.filename + "-vocab",
+      label: srcDoc.label + " · 英文標註",
+      filename: srcDoc.filename + "-annotated",
       content: result.content,
-      sourceLabel: "英文單字表（B2 以上）",
+      sourceLabel: "英文難字就地標註",
       meta: srcDoc.meta
         ? { videoUrl: srcDoc.meta.videoUrl || null, origin: srcDoc.meta.origin || null }
         : null,
@@ -1362,13 +1362,13 @@ document.getElementById("vocab-go").addEventListener("click", async () => {
     selectMidDoc(vid);
     if (savedName) {
       loadRecentOutputs();
-      setStatus("vocab-status", "單字表已產生並存檔：" + savedName);
+      setStatus("vocab-status", "標註版已產生並存檔：" + savedName);
       STATE.lastSavedName = savedName;
     } else {
-      setStatus("vocab-status", "單字表已產生，顯示於中欄。");
+      setStatus("vocab-status", "標註版已產生，顯示於中欄。");
     }
   } catch (e) {
-    bar.fail("整理單字失敗：" + friendlyError(e.message));
+    bar.fail("標註失敗：" + friendlyError(e.message));
   } finally {
     btn.disabled = false;
   }

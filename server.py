@@ -626,7 +626,7 @@ class Handler(BaseHTTPRequestHandler):
                             phase_cb=lambda p: set_job_phase(job_id, p),
                         )
                         stem = safe_stem(source_md[:-3] if source_md.endswith(".md") else source_md)
-                        out_name = f"{stem}-vocab.md"
+                        out_name = f"{stem}-annotated.md"
                         (OUTPUTS_DIR / out_name).write_text(content, encoding="utf-8")
                         finish_job(job_id, {"content": content, "outputMd": out_name})
                     except Exception as e:
