@@ -18,7 +18,7 @@ from urllib.parse import urlparse, unquote
 from converters.file_convert import convert_file, AUDIO_VIDEO_EXTS  # noqa: F401 (exts re-export)
 from converters.youtube import probe as youtube_probe, convert as youtube_convert, video_id_from_url
 from converters.audio import convert_audio_file
-from converters.summarize import run_prompt_to_file
+from converters.summarize import run_prompt_to_file, fix_annotation_spacing
 
 TONE_INSTRUCTIONS = {
     "auto": "由你判斷：讀完來源後，採用最適合這份內容的語氣（新聞稿走中立、教學走親切、"
@@ -625,6 +625,7 @@ class Handler(BaseHTTPRequestHandler):
                             "vocab_extract.txt", params, output_rel, cfg, source_char_count,
                             phase_cb=lambda p: set_job_phase(job_id, p),
                         )
+                        content = fix_annotation_spacing(content)
                         stem = safe_stem(source_md[:-3] if source_md.endswith(".md") else source_md)
                         out_name = f"{stem}-annotated.md"
                         (OUTPUTS_DIR / out_name).write_text(content, encoding="utf-8")

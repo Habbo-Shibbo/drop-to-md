@@ -8,6 +8,7 @@
 長文本一律「寫 work/ 暫存檔＋prompt 給相對路徑叫 AI 用 Read 工具讀」，不塞 argv。
 timeout 依文字量動態：max(900, chars/20) 秒。
 """
+import re
 import subprocess
 from pathlib import Path
 
@@ -34,6 +35,17 @@ def to_traditional(text: str) -> str:
     except Exception:
         pass
     return text
+
+
+def fix_annotation_spacing(text: str) -> str:
+    """就地標註守門：全形括號後面若緊接英文字母，補一個半形空格。
+
+    prompt 已明寫「括號後保留原本的空格」，但 2026-12-02 實測 14 處標註仍漏 1 處
+    （loose（放養）upon），剝掉註解後英文單字會黏成 looseupon。這類確定性的格式
+    要求不該靠模型自律，比照 to_traditional 做成守門。
+    只處理「）＋英文字母」，）＋中文／標點／行尾一律不動。
+    """
+    return re.sub(r"）(?=[A-Za-z])", "） ", text)
 
 
 def load_prompt_template(name: str) -> str:
