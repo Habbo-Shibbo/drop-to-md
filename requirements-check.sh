@@ -29,6 +29,13 @@ else
   check "venv markitdown" 0 "not found at $VENV_MARKITDOWN — 詳見 README.md「安裝指南」"
 fi
 
+# 1.5 venv cmudict（英文標註的音標來源；沒有只是退回 AI 推測）
+if "$SCRIPT_DIR/venv/bin/python" -c "import cmudict" >/dev/null 2>&1; then
+  check "venv cmudict（音標字典）" 1
+else
+  check "venv cmudict（音標字典）" 0 "venv/bin/pip install cmudict — 選配，沒有則音標改由 AI 推測"
+fi
+
 # 2. yt-dlp
 if command -v yt-dlp >/dev/null 2>&1; then
   check "yt-dlp" 1 "$(yt-dlp --version 2>&1)"
