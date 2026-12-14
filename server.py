@@ -19,6 +19,7 @@ from converters.file_convert import convert_file, AUDIO_VIDEO_EXTS  # noqa: F401
 from converters.youtube import probe as youtube_probe, convert as youtube_convert, video_id_from_url
 from converters.audio import convert_audio_file
 from converters.summarize import run_prompt_to_file, fix_annotation_spacing
+from converters.phonetics import fill_phonetics, dict_loaded
 
 TONE_INSTRUCTIONS = {
     "auto": "由你判斷：讀完來源後，採用最適合這份內容的語氣（新聞稿走中立、教學走親切、"
@@ -297,6 +298,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype + ("; charset=utf-8" if "json" in ctype or "html" in ctype else ""))
         self.send_header("Content-Length", str(len(data)))
+        # 不給快取：前端改版後使用者的分頁若沿用舊的 index.html，看到的按鈕與
+        # 說明會跟後端對不上（2026-12-14 使用者截圖就是 12/02 以前的舊介面）。
+        self.send_header("Cache-Control", "no-store, must-revalidate")
         self.end_headers()
         try:
             self.wfile.write(data)
@@ -625,7 +629,13 @@ class Handler(BaseHTTPRequestHandler):
                             "vocab_extract.txt", params, output_rel, cfg, source_char_count,
                             phase_cb=lambda p: set_job_phase(job_id, p),
                         )
-                        content = fix_annotation_spacing(content)
+                        content = fill_phonetics(fix_annotation_spacing(content))
+                        if not dict_loaded():
+                            # 守門失效時要說出來。2026-12-14 踩過一次靜默退回，
+                            # 產出看起來正常但音標全是 AI 推測的。
+                            content = content.replace(
+                                "## 逐字稿",
+                                "> ⚠️ 發音字典未載入，音標為 AI 推測、未經字典校正。\n\n## 逐字稿", 1)
                         stem = safe_stem(source_md[:-3] if source_md.endswith(".md") else source_md)
                         out_name = f"{stem}-annotated.md"
                         (OUTPUTS_DIR / out_name).write_text(content, encoding="utf-8")

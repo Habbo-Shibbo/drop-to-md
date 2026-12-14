@@ -9,8 +9,8 @@
 保留原文的段落與時間標記結構，在需要標註的字後面緊接著加括號中譯：
 
 ```
-[00:00] The company faced intense scrutiny（審查） from regulators after the
-merger（併購） collapsed. Executives were berated（嚴厲斥責） in the hearing.
+[00:00] The company faced intense scrutiny（/ˈskɹutəni/ 審查） from regulators after the
+merger（/ˈmɝdʒɚ/ 併購） collapsed. Executives were berated（/bɪˈɹeɪtɪd/ 嚴厲斥責） in the hearing.
 
 ▸ fall through：（交易、計畫）告吹、沒談成。比 fail 更口語，專指原本快要成的事情最後沒成。
 ▸ keep it close to the family：留在自家人手上，指不讓外人介入。
@@ -20,6 +20,8 @@ merger（併購） collapsed. Executives were berated（嚴厲斥責） in the h
 
 - **原文一字不改**：照抄全文，不翻譯整句、不改寫、不刪減、不摘要。
   只能補上括號中譯。
+- **括號裡先音標、後中譯**：`purview（/ˈpɝvju/ 職權範圍）`。音標用美式 IPA，
+  前後加斜線。查不到或沒把握時寧可不寫音標，只寫中譯，不要瞎掰。
 - **括號緊接在該字後面**，字與括號之間不空格，用全形括號（）。
   但**括號後面原本的空格要留著**：寫 `magnate（大亨） to build`，不要寫 `magnate（大亨）to build`，
   否則把註解拿掉之後英文單字會黏在一起。若該字後面原本是標點（逗號、句點），
