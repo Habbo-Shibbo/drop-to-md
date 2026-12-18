@@ -151,16 +151,21 @@ def lookup(word: str):
     return None
 
 
-_ANNOT = re.compile(r"([A-Za-z][A-Za-z'’\-]*)\s*（([^（）]*)）")
+# A：英文在括號外（全英文逐字稿）— word（/ipa/ 中譯）
+_ANNOT_AFTER = re.compile(r"([A-Za-z][A-Za-z'’\-]*)\s*（([^（）]*)）")
+# B：英文在括號內（全中文逐字稿）— 中譯（word /ipa/）
+_ANNOT_INSIDE = re.compile(r"（\s*([A-Za-z][A-Za-z'’\- ]*?)\s*(/[^/）]*/)?\s*）")
 
 
 def fill_phonetics(text: str) -> str:
     """把就地標註裡的音標換成 CMUdict 的版本（查得到才換）。
 
+    兩種標註版式都要處理：
+      A 全英文逐字稿：magnate（/ˈmæɡnət/ 大亨）— 英文在括號外
+      B 全中文逐字稿：大亨（magnate /ˈmæɡnət/）— 英文在括號內
     括號內既有的 /.../ 視為 AI 的猜測：字典查得到就覆蓋，查不到就原樣留著。
-    括號裡沒有音標而字典查得到時，補上。
     """
-    def sub(m):
+    def sub_after(m):
         word, inner = m.group(1), m.group(2)
         rest = re.sub(r"^\s*/[^/]*/\s*", "", inner).strip()
         ipa = lookup(word)
@@ -168,10 +173,53 @@ def fill_phonetics(text: str) -> str:
             return m.group(0)          # 字典沒有，保留 AI 原樣
         return f"{word}（/{ipa}/ {rest}）" if rest else f"{word}（/{ipa}/）"
 
+    def sub_inside(m):
+        phrase = m.group(1).strip()
+        words = phrase.split()
+        ipas = [lookup(w) for w in words]
+        if not words or not all(ipas):
+            return m.group(0)          # 整串都查得到才動，免得半邊有音標半邊沒有
+        return f"（{phrase} /{' '.join(ipas)}/）"
+
     # 只處理正文。標題、來源行、引言裡的全形括號不是註解——2026-12-14 實測
     # 標題「…status games（就地標註版）」被當成註解，標成了 games（/ˈɡeɪmz/ 就地標註版）。
     out = []
     for line in text.splitlines():
-        skip = line.lstrip().startswith(("#", ">", "來源：", "▸"))
-        out.append(line if skip else _ANNOT.sub(sub, line))
+        if line.lstrip().startswith(("#", ">", "來源：", "▸")):
+            out.append(line)
+            continue
+        line = _ANNOT_AFTER.sub(sub_after, line)
+        line = _ANNOT_INSIDE.sub(sub_inside, line)
+        out.append(line)
+    return "\n".join(out) + ("\n" if text.endswith("\n") else "")
+
+
+# 單字清單的表格列：| 單字 | 音標 | 中譯 |
+_TABLE_ROW = re.compile(r"^(\s*\|\s*)([A-Za-z][A-Za-z'’\- ]*?)(\s*\|\s*)([^|]*?)(\s*\|)")
+
+
+def fill_table_phonetics(text: str) -> str:
+    """把單字清單表格第二欄的音標換成 CMUdict 的版本（查得到才換）。
+
+    與 fill_phonetics 同一個理由：音標標錯讀者看不出來。這裡處理的是
+    表格版式，第一欄是單字、第二欄是音標。查不到就保留 AI 原樣。
+    """
+    out = []
+    for line in text.splitlines():
+        m = _TABLE_ROW.match(line)
+        if not m:
+            out.append(line)
+            continue
+        word = m.group(2).strip()
+        if word in ("單字", "---"):          # 表頭與分隔列
+            out.append(line)
+            continue
+        words = word.split()
+        ipas = [lookup(w) for w in words]
+        if not words or not all(ipas):
+            out.append(line)
+            continue
+        ipa = "/" + " ".join(ipas) + "/"
+        indent = m.group(1)[:len(m.group(1)) - len(m.group(1).lstrip())]
+        out.append(f"{indent}| {word} | {ipa} |{line[m.end():]}")
     return "\n".join(out) + ("\n" if text.endswith("\n") else "")

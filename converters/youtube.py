@@ -537,6 +537,16 @@ def _run_ai_stage(mode, vid, title, video_url, source_label, subtitle_rel_path, 
     out_path = outputs_dir / f"{stem}.{mode}{filename_suffix}.md"
     out_path.write_text(content, encoding="utf-8")
 
+    # 翻譯稿會把外語原文丟掉，之後做「就地標註」時就只能叫 AI 回推原本說的英文字，
+    # 可能填進影片根本沒說過的字（2026-12-18 使用者指出）。這裡把原文留一份在
+    # work/ 當側錄，標註時可以兩份對讀。放 work/ 不放 outputs/，使用者的檔案清單不變。
+    if filename_suffix.startswith("-translated"):   # 對照稿的英文本來就在檔案裡，不用側錄
+        try:
+            src_text = (ROOT / subtitle_rel_path).read_text(encoding="utf-8")
+            (work_dir / f"{out_path.stem}.source.txt").write_text(src_text, encoding="utf-8")
+        except OSError:
+            pass          # 側錄失敗不影響正常產出，標註會自動退回回推模式
+
     return {
         "outputMd": out_path.name,
         "content": content,

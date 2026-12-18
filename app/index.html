@@ -354,13 +354,13 @@
     <div id="yt-mode-row" style="display:none; margin:8px 0;">
       <div style="font-size:0.9rem; color:var(--muted); margin-bottom:6px;" id="yt-title-lb"></div>
       <div id="yt-subtitle-mode-row" style="display:none; margin-bottom:8px; font-size:1rem;">
-        <span style="color:var(--muted); margin-right:8px;">逐字稿語言：</span>
+        <span style="color:var(--muted); margin-right:8px;" id="yt-subtitle-mode-lb">逐字稿要哪一種：</span>
         <label style="margin-right:14px; font-size:1rem;">
-          <input type="radio" name="yt-subtitle-mode" value="original" checked> 原文整理</label>
+          <input type="radio" name="yt-subtitle-mode" value="src" checked><span id="yt-mode-src-lb"> 全原文逐字稿</span></label>
         <label style="margin-right:14px; font-size:1rem;">
-          <input type="radio" name="yt-subtitle-mode" value="translate"> 翻譯成繁中</label>
+          <input type="radio" name="yt-subtitle-mode" value="zh"><span id="yt-mode-zh-lb"> 全中文逐字稿</span></label>
         <label style="font-size:1rem;">
-          <input type="radio" name="yt-subtitle-mode" value="bilingual"> 中英對照</label>
+          <input type="radio" name="yt-subtitle-mode" value="both"><span id="yt-mode-both-lb"> 一段原文、一段中文</span></label>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <button class="btn small" id="yt-summary-btn">AI 摘要</button>
@@ -444,6 +444,21 @@
           <div class="fauxbar"><i id="vocab-progress-fill"></i></div>
         </div>
         <div class="status-msg" id="vocab-status"></div>
+
+        <div style="border-top:1px dashed var(--line); margin:12px 0 10px;"></div>
+        <div class="vocab-hint">也可以只抽成一份「單字清單」：原字、音標、中譯，按出現順序排</div>
+        <div style="margin-bottom:8px; font-size:1rem;">
+          <span style="color:var(--muted); margin-right:8px;">難度門檻：</span>
+          <label style="margin-right:12px;"><input type="radio" name="wordlist-level" value="B1"> B1 以上</label>
+          <label style="margin-right:12px;"><input type="radio" name="wordlist-level" value="B2" checked> B2 以上</label>
+          <label><input type="radio" name="wordlist-level" value="C1"> C1 以上</label>
+        </div>
+        <button class="btn secondary" id="wordlist-go" disabled>英文單字清單</button>
+        <div class="fauxbar-wrap" id="wordlist-progress">
+          <div class="fauxbar-label" id="wordlist-progress-lb">整理單字清單中…</div>
+          <div class="fauxbar"><i id="wordlist-progress-fill"></i></div>
+        </div>
+        <div class="status-msg" id="wordlist-status"></div>
       </div>
     </div>
     <h3 class="sub-title">技術棧（本地／雲端）</h3>
@@ -816,6 +831,7 @@ function loadSourceResultIntoUI(name, content, meta, sourceLabel) {
   document.getElementById("summary-panel").classList.remove("disabled");
   document.getElementById("sum-go").disabled = false;
   document.getElementById("vocab-go").disabled = false;
+  document.getElementById("wordlist-go").disabled = false;
   loadRecentOutputs();
 }
 
@@ -997,9 +1013,34 @@ function showYtErrorRecovery(msg) {
   document.getElementById("yt-retry-row").style.display = isYtDlp ? "none" : "block";
 }
 
+// 顯示逐字稿形式選項。srcLang 用來把「原文」具體寫成「原文（英文）」，
+// 免得使用者不知道按下去會拿到哪一種語言——這正是先前會分岔的根源。
+const LANG_NAMES = { en: "英文", "zh-TW": "中文", "zh-Hant": "中文", zh: "中文",
+                     "zh-Hans": "中文", "zh-CN": "中文", ja: "日文", ko: "韓文",
+                     es: "西班牙文", fr: "法文", de: "德文" };
+let YT_SRC_LANG = "";
+function showSubtitleModeRow(srcLang) {
+  YT_SRC_LANG = srcLang || "";
+  const name = LANG_NAMES[YT_SRC_LANG] || "";
+  const srcWord = name || "原文";
+  document.getElementById("yt-mode-src-lb").textContent = " 全" + srcWord + "逐字稿";
+  document.getElementById("yt-mode-zh-lb").textContent = " 全中文逐字稿";
+  document.getElementById("yt-mode-both-lb").textContent = " 一段" + srcWord + "、一段中文";
+  document.getElementById("yt-subtitle-mode-lb").textContent =
+    name ? "逐字稿要哪一種（來源是" + name + "）：" : "逐字稿要哪一種：";
+  document.querySelector('input[name="yt-subtitle-mode"][value="src"]').checked = true;
+  document.getElementById("yt-subtitle-mode-row").style.display = "block";
+}
+
 function currentSubtitleMode() {
+  // 畫面上的選項是用「結果長怎樣」描述的（全中文／全英文／一段一段），
+  // 後端的模式則是相對於來源語言的（original／translate／bilingual），這裡轉換。
   const el = document.querySelector('input[name="yt-subtitle-mode"]:checked');
-  return el ? el.value : "original";
+  const want = el ? el.value : "src";
+  const srcIsChinese = /^zh/.test(YT_SRC_LANG);
+  if (want === "both") return "bilingual";
+  if (want === "zh") return srcIsChinese ? "original" : "translate";
+  return "original";
 }
 
 document.getElementById("yt-go").addEventListener("click", async () => {
@@ -1028,12 +1069,9 @@ document.getElementById("yt-go").addEventListener("click", async () => {
         "「" + YT.title + "」（" + (r.hasSubs ? "官方字幕" : "自動字幕") +
         (YT.foreignLikely ? "・非中文" : "") + "）— 選擇轉換方式：";
       document.getElementById("yt-mode-row").style.display = "block";
-      const modeRow = document.getElementById("yt-subtitle-mode-row");
-      modeRow.style.display = YT.foreignLikely ? "block" : "none";
-      if (!YT.foreignLikely) {
-        const originalRadio = document.querySelector('input[name="yt-subtitle-mode"][value="original"]');
-        if (originalRadio) originalRadio.checked = true;
-      }
+      // 選項一律顯示。先前只在「判定為非中文」時才問，中文片直接鎖成原文、
+      // 無字幕片寫死 original，使用者因此看到「有時中文稿、有時英文稿」卻沒被問過。
+      showSubtitleModeRow(r.subLang || "");
     } else {
       // 無字幕 → 先算 whisper 預估時間再問（實測約 0.9 倍實時，長片先講清楚才不會乾等）
       const dur = r.durationSec || 0;
@@ -1052,7 +1090,10 @@ document.getElementById("yt-go").addEventListener("click", async () => {
       if (!ans.ok) { setStatus("yt-status", "已取消 Whisper 轉錄。"); showYtWhisperOffer(); return; }
       YT.whisperLang = ans.language;   // 傳給 Whisper 當轉錄語言，不讓它自己猜錯
       YT.useWhisper = true;
-      await ytConvert("transcript");
+      document.getElementById("yt-title-lb").textContent =
+        "「" + YT.title + "」（Whisper 語音辨識）— 選擇轉換方式：";
+      document.getElementById("yt-mode-row").style.display = "block";
+      showSubtitleModeRow(YT.whisperLang === "auto" ? "" : YT.whisperLang);
     }
   } catch (e) {
     bar.fail("字幕抓取失敗：" + e.message);
@@ -1074,7 +1115,7 @@ async function ytConvert(mode) {
   goBtn.textContent = "處理中…";
   const restoreGo = () => { goBtn.disabled = false; goBtn.textContent = goLabel; };
   LAST_YT_ACTION = { type: "convert", mode };
-  const subtitleMode = YT.useWhisper ? "original" : currentSubtitleMode();
+  const subtitleMode = currentSubtitleMode();
   const label = YT.useWhisper
     ? "送出任務中（下載音軌＋Whisper 轉錄，影片越長越久）"
     : "送出任務中";
@@ -1370,6 +1411,60 @@ document.getElementById("vocab-go").addEventListener("click", async () => {
     }
   } catch (e) {
     bar.fail("標註失敗：" + friendlyError(e.message));
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ---------- 英文單字清單 ----------
+document.getElementById("wordlist-go").addEventListener("click", async () => {
+  const srcDoc = getDoc(STATE.midDocId);
+  if (!srcDoc) { setStatus("wordlist-status", "還沒有可整理的內容。", true); return; }
+  if (!srcDoc.savedPath && srcDoc.kind === "summary") {
+    setStatus("wordlist-status", "這份還沒存檔——先在右欄存檔才能整理清單。", true);
+    return;
+  }
+  const sourceMd = srcDoc.savedPath || (srcDoc.filename + ".md");
+  const lvEl = document.querySelector('input[name="wordlist-level"]:checked');
+  const level = lvEl ? lvEl.value : "B2";
+
+  setStatus("wordlist-status", "");
+  const btn = document.getElementById("wordlist-go");
+  btn.disabled = true;
+  const bar = fauxBar("wordlist-progress", 45, "整理單字清單中（" + level + " 以上）", "wordlist-status");
+  try {
+    const r = await fetchJson("/api/vocab-list", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sourceMd, level }),
+    });
+    const result = await pollJob(r.jobId, bar, "wordlist-status");
+    bar.done();
+    const savedName = result.outputMd || null;
+    const vid = addDoc({
+      kind: "summary",
+      label: srcDoc.label + " · 單字清單 " + level,
+      filename: srcDoc.filename + "-wordlist-" + level,
+      content: result.content,
+      sourceLabel: "英文單字清單（" + level + " 以上）",
+      meta: srcDoc.meta
+        ? { videoUrl: srcDoc.meta.videoUrl || null, origin: srcDoc.meta.origin || null }
+        : null,
+    });
+    if (savedName) {
+      const d = getDoc(vid);
+      if (d) d.savedPath = savedName;
+    }
+    selectMidDoc(vid);
+    if (savedName) {
+      loadRecentOutputs();
+      setStatus("wordlist-status", "單字清單已產生並存檔：" + savedName);
+      STATE.lastSavedName = savedName;
+    } else {
+      setStatus("wordlist-status", "單字清單已產生，顯示於中欄。");
+    }
+  } catch (e) {
+    bar.fail("整理失敗：" + friendlyError(e.message));
   } finally {
     btn.disabled = false;
   }
@@ -1707,6 +1802,7 @@ async function openOutputFile(name) {
     document.getElementById("summary-panel").classList.remove("disabled");
     document.getElementById("sum-go").disabled = false;
     document.getElementById("vocab-go").disabled = false;
+  document.getElementById("wordlist-go").disabled = false;
   } catch (e) {
     setStatus("save-status", "載入失敗：" + e.message, true);
   }

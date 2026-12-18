@@ -19,7 +19,7 @@ from converters.file_convert import convert_file, AUDIO_VIDEO_EXTS  # noqa: F401
 from converters.youtube import probe as youtube_probe, convert as youtube_convert, video_id_from_url
 from converters.audio import convert_audio_file
 from converters.summarize import run_prompt_to_file, fix_annotation_spacing
-from converters.phonetics import fill_phonetics, dict_loaded
+from converters.phonetics import fill_phonetics, fill_table_phonetics, dict_loaded
 
 TONE_INSTRUCTIONS = {
     "auto": "由你判斷：讀完來源後，採用最適合這份內容的語氣（新聞稿走中立、教學走親切、"
@@ -287,6 +287,39 @@ def parse_multipart(body: bytes, boundary: str):
             content = content[:-2]
         return filename, content
     return None
+
+
+def source_en_line(source_md: str) -> str:
+    """翻譯稿的外語原文側錄（work/<stem>.source.txt），有就一起讀。
+
+    沒有側錄時回空字串，prompt 會退回「只標有把握的字」那條規則。
+    側錄放 work/ 不放 outputs/，使用者的檔案清單不會因此變多。
+    """
+    stem = Path(source_md).stem
+    side = WORK_DIR / f"{stem}.source.txt"
+    if not side.is_file():
+        return ""
+    return ("1b. 這份是翻譯稿，外語原稿在這裡，也用 Read 讀進來對照："
+            f"{side.relative_to(ROOT)}")
+
+
+def detect_transcript_form(source_md: str, text: str) -> str:
+    """判斷這份逐字稿是哪一種形式，交給標註 prompt 決定標法。
+
+    讓程式判斷而不是叫 AI 自己看：檔名與表頭是產生時就寫死的事實，
+    比模型臆測可靠。三種形式的標註方式完全不同（英文在括號外／括號內／只標英文行）。
+    """
+    name = source_md or ""
+    head = (text or "")[:400]
+    if "-中英對照" in name or "對照" in head.split("\n")[0]:
+        return "一段原文、一段中文的對照稿。"
+    if "-translated" in name or "本逐字稿為 AI 翻譯" in head:
+        return "全中文逐字稿（原文是外語，已由 AI 翻譯成中文）。"
+    letters = sum(c.isascii() and c.isalpha() for c in (text or ""))
+    cjk = sum("\u4e00" <= c <= "\u9fff" for c in (text or ""))
+    if cjk > letters:
+        return "全中文逐字稿（來源本身就是中文，不是翻譯）。"
+    return "全英文逐字稿。"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -624,6 +657,8 @@ class Handler(BaseHTTPRequestHandler):
                         params = {
                             "source_path": str(input_path.relative_to(ROOT)),
                             "output_path": output_rel,
+                            "form_label": detect_transcript_form(source_md, source_text),
+                            "source_en_line": source_en_line(source_md),
                         }
                         content = run_prompt_to_file(
                             "vocab_extract.txt", params, output_rel, cfg, source_char_count,
@@ -638,6 +673,56 @@ class Handler(BaseHTTPRequestHandler):
                                 "> ⚠️ 發音字典未載入，音標為 AI 推測、未經字典校正。\n\n## 逐字稿", 1)
                         stem = safe_stem(source_md[:-3] if source_md.endswith(".md") else source_md)
                         out_name = f"{stem}-annotated.md"
+                        (OUTPUTS_DIR / out_name).write_text(content, encoding="utf-8")
+                        finish_job(job_id, {"content": content, "outputMd": out_name})
+                    except Exception as e:
+                        fail_job(job_id, str(e))
+                threading.Thread(target=_worker, daemon=True).start()
+                return self._send(200, {"jobId": job_id})
+
+            if path == "/api/vocab-list":
+                b = self._body_json()
+                source_md = (b.get("sourceMd") or "").strip()
+                level = (b.get("level") or "B2").upper()
+                if level not in ("B1", "B2", "C1"):
+                    level = "B2"
+                if not source_md:
+                    return self._send(400, {"error": "缺少 sourceMd（來源檔名）"})
+                src_path = OUTPUTS_DIR / Path(source_md).name
+                if not src_path.is_file():
+                    return self._send(400, {"error": f"找不到來源檔：{source_md}"})
+                source_text = src_path.read_text(encoding="utf-8")
+                source_char_count = len(re.sub(r"\s", "", source_text))
+
+                cfg = load_config()
+                job_id, is_new = start_job(f"vocablist:{source_md}:{level}")
+                if not is_new:
+                    return self._send(200, {"jobId": job_id})
+
+                WORK_DIR.mkdir(parents=True, exist_ok=True)
+                input_path = WORK_DIR / f"vocablist-input-{job_id}.txt"
+                input_path.write_text(source_text, encoding="utf-8")
+                output_rel = f"work/vocablist-output-{job_id}.md"
+
+                def _worker(job_id=job_id, input_path=input_path, output_rel=output_rel,
+                            cfg=cfg, source_md=source_md, source_text=source_text,
+                            source_char_count=source_char_count, level=level):
+                    try:
+                        params = {
+                            "source_path": str(input_path.relative_to(ROOT)),
+                            "output_path": output_rel,
+                            "level": level,
+                            "form_label": detect_transcript_form(source_md, source_text),
+                        }
+                        content = run_prompt_to_file(
+                            "vocab_list.txt", params, output_rel, cfg, source_char_count,
+                            phase_cb=lambda p: set_job_phase(job_id, p),
+                        )
+                        content = fill_table_phonetics(content)
+                        if not dict_loaded():
+                            content += "\n\n> ⚠️ 發音字典未載入，音標為 AI 推測、未經字典校正。\n"
+                        stem = safe_stem(source_md[:-3] if source_md.endswith(".md") else source_md)
+                        out_name = f"{stem}-wordlist-{level}.md"
                         (OUTPUTS_DIR / out_name).write_text(content, encoding="utf-8")
                         finish_job(job_id, {"content": content, "outputMd": out_name})
                     except Exception as e:
