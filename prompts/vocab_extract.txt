@@ -31,8 +31,8 @@
 [00:00] The company faced intense scrutiny（/ˈskɹutəni/ 審查） from regulators after the
 merger（/ˈmɝdʒɚ/ 併購） collapsed. Executives were berated（/bɪˈɹeɪtɪd/ 嚴厲斥責） in the hearing.
 
-▸ fall through：（交易、計畫）告吹、沒談成。比 fail 更口語，專指原本快要成的事情最後沒成。
-▸ keep it close to the family：留在自家人手上，指不讓外人介入。
+▸ fall through /fɔl θru/：（交易、計畫）告吹、沒談成。比 fail 更口語，專指原本快要成的事情最後沒成。
+▸ keep it close to the family /kip ɪt kloʊs tu ðə ˈfæməli/：留在自家人手上，指不讓外人介入。
 ```
 
 規則：
@@ -45,17 +45,20 @@ merger（/ˈmɝdʒɚ/ 併購） collapsed. Executives were berated（/bɪˈɹeɪ
   但**括號後面原本的空格要留著**：寫 `magnate（大亨） to build`，不要寫 `magnate（大亨）to build`，
   否則把註解拿掉之後英文單字會黏在一起。若該字後面原本是標點（逗號、句點），
   括號插在字與標點之間：`agenda（議程）.`
-- **只標 CEFR C1 以上的字**：B2 及以下一律跳過。像 estate、elite、palace、agenda、
-  entertain、target 這種程度的字不要標；要標的是 hodgepodge、luminous、retaliate、
-  tycoon、ruthless、scrutiny 這一類。拿不定主意時就不標。
+- **只標 CEFR {level} 以上的字**，低於門檻的一律跳過：
+  - B1：日常以外、開始需要查的字（regulate、crucial、tendency）
+  - B2：進階字彙（scrutiny、merge、advocate、estate、elite）
+  - C1：偏學術或專業、一般人會卡住的字（hodgepodge、luminous、retaliate）
+  拿不定主意時就不標。
   例外：常見字在這句話裡用的是**不常見的意思**（例如 loose 指動物放養、throw 指辦派對）
   時可以標，因為讀者查到的第一個意思會是錯的。
   一個字在同一段裡重複出現時只標第一次。
 - 括號裡只寫**這個字在這句話裡的意思**，兩三個字就好，不要寫一長串。
   其他意思不在這裡寫。
-- **片語與慣用語**：如果只靠括號說不清楚（需要解釋用法、語氣、適用情境），
-  就不要塞在句子裡，改放在**該段落下方**，用 `▸ 片語：說明` 的格式，
-  一個片語一行。沒有需要補充的片語就不要放這一區。
+- **片語與慣用語（idiom）**：如果只靠括號說不清楚（需要解釋用法、語氣、適用情境），
+  就不要塞在句子裡，改放在**該段落下方**，一個片語一行，格式是
+  `▸ 片語 /音標/：說明`——**片語一樣要附音標**，寫在片語後面、冒號前面。
+  沒有需要補充的片語就不要放這一區。
 - 專有名詞（人名、公司名、產品名）不標中譯，除非中文有通用譯名且讀者可能不知道。
 
 ## 鐵則（違反視為失敗）

@@ -639,9 +639,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(400, {"error": f"找不到來源檔：{source_md}"})
                 source_text = src_path.read_text(encoding="utf-8")
                 source_char_count = len(re.sub(r"\s", "", source_text))
+                level = (b.get("level") or "C1").upper()
+                if level not in ("B1", "B2", "C1"):
+                    level = "C1"
 
                 cfg = load_config()
-                key = f"vocab:{source_md}"
+                key = f"vocab:{source_md}:{level}"
                 job_id, is_new = start_job(key)
                 if not is_new:
                     return self._send(200, {"jobId": job_id})
@@ -652,13 +655,15 @@ class Handler(BaseHTTPRequestHandler):
                 output_rel = f"work/vocab-output-{job_id}.md"
 
                 def _worker(job_id=job_id, input_path=input_path, output_rel=output_rel,
-                            cfg=cfg, source_md=source_md, source_char_count=source_char_count):
+                            cfg=cfg, source_md=source_md, source_char_count=source_char_count,
+                            level=level):
                     try:
                         params = {
                             "source_path": str(input_path.relative_to(ROOT)),
                             "output_path": output_rel,
                             "form_label": detect_transcript_form(source_md, source_text),
                             "source_en_line": source_en_line(source_md),
+                            "level": level,
                         }
                         content = run_prompt_to_file(
                             "vocab_extract.txt", params, output_rel, cfg, source_char_count,
@@ -672,7 +677,7 @@ class Handler(BaseHTTPRequestHandler):
                                 "## 逐字稿",
                                 "> ⚠️ 發音字典未載入，音標為 AI 推測、未經字典校正。\n\n## 逐字稿", 1)
                         stem = safe_stem(source_md[:-3] if source_md.endswith(".md") else source_md)
-                        out_name = f"{stem}-annotated.md"
+                        out_name = f"{stem}-annotated-{level}.md"
                         (OUTPUTS_DIR / out_name).write_text(content, encoding="utf-8")
                         finish_job(job_id, {"content": content, "outputMd": out_name})
                     except Exception as e:

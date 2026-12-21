@@ -463,12 +463,14 @@ def _convert_via_whisper(url, vid, title, mode, work_dir, outputs_dir, cfg,
     phase_cb = phase_cb or _noop_phase
     from converters.audio import download_audio_mp3, transcribe_and_segment
 
-    phase_cb("下載音軌")
-    mp3_path = download_audio_mp3(url, work_dir, vid)
+    phase_cb("下載音軌" + (range_label(start_sec, end_sec) or ""))
+    mp3_path, pre_clipped = download_audio_mp3(url, work_dir, vid,
+                                               start_sec=start_sec, end_sec=end_sec)
     phase_cb("Whisper 轉錄中")
     transcript_text, segmented_text = transcribe_and_segment(mp3_path, work_dir, cfg,
                                                               language=whisper_lang,
                                                               start_sec=start_sec, end_sec=end_sec,
+                                                              pre_clipped=pre_clipped,
                                                               phase_cb=phase_cb)
 
     char_count = len(re.sub(r"\s", "", transcript_text))

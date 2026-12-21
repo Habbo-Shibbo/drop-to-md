@@ -17,18 +17,49 @@ def _run(cmd, timeout, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **kw)
 
 
-def download_audio_mp3(url: str, work_dir: Path, vid: str, timeout: int = 1800) -> Path:
-    """yt-dlp -x --audio-format mp3 下載音軌到 work/<vid>.mp3（給 YouTube 無字幕 whisper fallback 用）。"""
+def download_audio_mp3(url: str, work_dir: Path, vid: str, timeout: int = 1800,
+                       start_sec: float = 0, end_sec: float = 0):
+    """yt-dlp -x --audio-format mp3 下載音軌（給 YouTube 無字幕 whisper fallback 用）。
+
+    指定範圍時用 --download-sections 只抓那一段。原本是整支下載完再用 ffmpeg 剪，
+    「只要前 10 分鐘」卻得先把兩小時的音軌抓完，等待時間全花在之後要丟掉的部分
+    （2026-12-21 使用者指出）。轉錄與 AI 階段本來就只吃剪完的片段，沒有浪費。
+
+    回傳 (mp3_path, pre_clipped)。pre_clipped=True 表示檔案已經是該區間，
+    呼叫端不要再剪一次。yt-dlp 太舊或該格式不支援分段時，退回整支下載並回 False。
+    """
     work_dir.mkdir(parents=True, exist_ok=True)
-    out_template = str(work_dir / f"{vid}.%(ext)s")
+    ranged = bool(start_sec or end_sec)
+
+    if ranged:
+        tag = f"{int(start_sec)}-{int(end_sec) if end_sec else 'end'}"
+        mp3_path = work_dir / f"{vid}.{tag}.mp3"
+        if mp3_path.exists():
+            return mp3_path, True
+        section = f"*{int(start_sec)}-{int(end_sec) if end_sec else 'inf'}"
+        proc = _run(
+            # 不加 --force-keyframes-at-cuts：那是給影片切割減少偽影用的，會強制
+            # 重新編碼（yt-dlp 自己標註 "slow due to needing a re-encode"）。
+            # 這裡只要音軌，加了反而把分段下載省下的時間又賠回去。
+            ["yt-dlp", "-x", "--audio-format", "mp3",
+             "--download-sections", section,
+             "-o", str(work_dir / f"{vid}.{tag}.%(ext)s"), url],
+            timeout=timeout, cwd=str(ROOT),
+        )
+        if proc.returncode == 0 and mp3_path.exists():
+            return mp3_path, True
+        # 分段下載失敗就退回整支，不要讓使用者直接拿到錯誤
+    mp3_path = work_dir / f"{vid}.mp3"
+    if mp3_path.exists():
+        return mp3_path, False
     proc = _run(
-        ["yt-dlp", "-x", "--audio-format", "mp3", "-o", out_template, url],
+        ["yt-dlp", "-x", "--audio-format", "mp3",
+         "-o", str(work_dir / f"{vid}.%(ext)s"), url],
         timeout=timeout, cwd=str(ROOT),
     )
-    mp3_path = work_dir / f"{vid}.mp3"
     if proc.returncode != 0 or not mp3_path.exists():
         raise RuntimeError("下載音軌失敗：\n" + (proc.stderr or proc.stdout)[-2000:])
-    return mp3_path
+    return mp3_path, False
 
 
 def audio_duration_sec(audio_path: Path) -> float:
@@ -248,15 +279,18 @@ def run_whisper(audio_path: Path, work_dir: Path, language: str = "auto",
 
 def transcribe_and_segment(audio_path: Path, work_dir: Path, cfg: dict,
                             language: str = "auto", phase_cb=None,
-                            start_sec: float = 0, end_sec: float = 0) -> tuple:
+                            start_sec: float = 0, end_sec: float = 0,
+                            pre_clipped: bool = False) -> tuple:
     """whisper 轉錄 → 用 srt 時間戳跑 segment.py 合併成每約 200 字一個 [MM:SS]。
 
     start_sec／end_sec：只轉這個區間（秒）。剪過的音檔 Whisper 從 0 計時，
     輸出前會把時間軸加回起點，使用者看到的 [MM:SS] 仍對應原影片。
+    pre_clipped=True 表示音檔下載時就只抓了該區間（yt-dlp --download-sections），
+    這裡不再剪一次，但時間軸一樣要加回起點。
 
     回傳 (plain_transcript_text, segmented_text_with_timestamps)。
     """
-    if start_sec or end_sec:
+    if (start_sec or end_sec) and not pre_clipped:
         if phase_cb:
             phase_cb(f"剪出 {_mmss(start_sec)}–{_mmss(end_sec) if end_sec else '結束'} 的片段")
         audio_path = clip_audio(audio_path, work_dir, start_sec, end_sec)

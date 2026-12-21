@@ -54,7 +54,8 @@ ARPA_TO_IPA = {
     "OY": "ɔɪ", "UH": "ʊ", "UW": "u",
     "B": "b", "CH": "tʃ", "D": "d", "DH": "ð", "F": "f", "G": "ɡ", "HH": "h",
     "JH": "dʒ", "K": "k", "L": "l", "M": "m", "N": "n", "NG": "ŋ", "P": "p",
-    "R": "ɹ", "S": "s", "SH": "ʃ", "T": "t", "TH": "θ", "V": "v", "W": "w",
+    # R 用 r 不用嚴式的 ɹ：字典與台灣慣用的 KK 音標都寫 r，寫 ɹ 讀者會覺得不是音標。
+    "R": "r", "S": "s", "SH": "ʃ", "T": "t", "TH": "θ", "V": "v", "W": "w",
     "Y": "j", "Z": "z", "ZH": "ʒ",
 }
 VOWELS = {"AA", "AE", "AH", "AO", "AW", "AY", "EH", "ER", "EY",
@@ -63,10 +64,10 @@ VOWELS = {"AA", "AE", "AH", "AO", "AW", "AY", "EH", "ER", "EY",
 # 合法的英文節首子音串（IPA 形式）。重音記號只能往前移到合法節首之前，
 # 否則 contact 會變成 ˈkɑˌntækt（應為 ˈkɑnˌtækt）。
 LEGAL_ONSETS = {
-    "pl", "bl", "kl", "ɡl", "fl", "sl", "pɹ", "bɹ", "tɹ", "dɹ", "kɹ", "ɡɹ",
-    "fɹ", "θɹ", "ʃɹ", "tw", "dw", "kw", "ɡw", "sw", "θw", "sp", "st", "sk",
+    "pl", "bl", "kl", "ɡl", "fl", "sl", "pr", "br", "tr", "dr", "kr", "ɡr",
+    "fr", "θr", "ʃr", "tw", "dw", "kw", "ɡw", "sw", "θw", "sp", "st", "sk",
     "sm", "sn", "sf", "pj", "bj", "kj", "ɡj", "fj", "vj", "mj", "nj", "lj",
-    "hj", "spl", "spɹ", "stɹ", "skɹ", "skw", "skj", "spj",
+    "hj", "spl", "spr", "str", "skr", "skw", "skj", "spj",
 }
 
 
@@ -152,7 +153,39 @@ def lookup(word: str):
 
 
 # A：英文在括號外（全英文逐字稿）— word（/ipa/ 中譯）
+# 片語裡不重讀的功能詞。逐字查字典會讓每個字都帶主重音
+# （keep it close to the family → ˈkip ˈɪt ˈkloʊs ˈtu ðə ˈfæməli），
+# 但實際唸法只有內容詞重讀，而且主重音落在最後一個內容詞。
+FUNCTION_WORDS = {
+    "a", "an", "the", "to", "of", "in", "on", "at", "for", "from", "with",
+    "by", "as", "and", "or", "but", "it", "its", "is", "are", "was", "were",
+    "be", "been", "am", "he", "she", "they", "them", "him", "her", "his",
+    "you", "your", "i", "me", "my", "we", "us", "our", "that", "this",
+    "there", "into", "than", "then", "up", "out", "off", "over", "so",
+}
+
+
+def join_phrase_ipa(words, ipas) -> str:
+    """把逐字查到的音標接成片語音標，並套上英語的片語重音。
+
+    功能詞去掉重音記號；內容詞只有最後一個保留主重音 ˈ，前面的降成次重音 ˌ。
+    keep it close to the family → ˌkip ɪt ˌkloʊs tu ðə ˈfæməli
+    """
+    content = [i for i, w in enumerate(words) if w.lower().strip(".,!?") not in FUNCTION_WORDS]
+    last = content[-1] if content else len(words) - 1
+    out = []
+    for i, (w, ipa) in enumerate(zip(words, ipas)):
+        if w.lower().strip(".,!?") in FUNCTION_WORDS:
+            ipa = ipa.replace("ˈ", "").replace("ˌ", "")
+        elif i != last:
+            ipa = ipa.replace("ˈ", "ˌ")
+        out.append(ipa)
+    return " ".join(out)
+
+
 _ANNOT_AFTER = re.compile(r"([A-Za-z][A-Za-z'’\-]*)\s*（([^（）]*)）")
+# C：片語行 — ▸ fall through /fɔl θru/：說明
+_IDIOM = re.compile(r"^(\s*▸\s*)([A-Za-z][A-Za-z'’\- ]*?)\s*(?:/[^/：]*/)?\s*：")
 # B：英文在括號內（全中文逐字稿）— 中譯（word /ipa/）
 _ANNOT_INSIDE = re.compile(r"（\s*([A-Za-z][A-Za-z'’\- ]*?)\s*(/[^/）]*/)?\s*）")
 
@@ -179,13 +212,26 @@ def fill_phonetics(text: str) -> str:
         ipas = [lookup(w) for w in words]
         if not words or not all(ipas):
             return m.group(0)          # 整串都查得到才動，免得半邊有音標半邊沒有
-        return f"（{phrase} /{' '.join(ipas)}/）"
+        return f"（{phrase} /{join_phrase_ipa(words, ipas)}/）"
 
     # 只處理正文。標題、來源行、引言裡的全形括號不是註解——2026-12-14 實測
     # 標題「…status games（就地標註版）」被當成註解，標成了 games（/ˈɡeɪmz/ 就地標註版）。
+    def sub_idiom(m):
+        phrase = m.group(2).strip()
+        ipas = [lookup(w) for w in phrase.split()]
+        words = phrase.split()
+        if not ipas or not all(ipas):
+            return m.group(0)
+        return f"{m.group(1)}{phrase} /{join_phrase_ipa(words, ipas)}/："
+
     out = []
     for line in text.splitlines():
-        if line.lstrip().startswith(("#", ">", "來源：", "▸")):
+        if line.lstrip().startswith("▸"):
+            # 片語行也要校正音標（使用者要求片語一律附音標），但只動 ▸ 到冒號
+            # 這一段，後面的中文說明不碰。
+            out.append(_IDIOM.sub(sub_idiom, line))
+            continue
+        if line.lstrip().startswith(("#", ">", "來源：")):
             out.append(line)
             continue
         line = _ANNOT_AFTER.sub(sub_after, line)
@@ -219,7 +265,7 @@ def fill_table_phonetics(text: str) -> str:
         if not words or not all(ipas):
             out.append(line)
             continue
-        ipa = "/" + " ".join(ipas) + "/"
+        ipa = "/" + join_phrase_ipa(words, ipas) + "/"
         indent = m.group(1)[:len(m.group(1)) - len(m.group(1).lstrip())]
         out.append(f"{indent}| {word} | {ipa} |{line[m.end():]}")
     return "\n".join(out) + ("\n" if text.endswith("\n") else "")

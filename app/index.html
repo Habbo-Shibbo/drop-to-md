@@ -338,6 +338,7 @@
     </div>
     <div class="yt-range">
       <label><input type="radio" name="yt-range" value="all" checked> 整支影片</label>
+      <label><input type="radio" name="yt-range" value="first5"> 只要前 5 分鐘</label>
       <label><input type="radio" name="yt-range" value="first10"> 只要前 10 分鐘</label>
       <label><input type="radio" name="yt-range" value="custom"> 指定範圍</label>
       <div class="yt-range-custom" id="yt-range-custom" style="display:none;">
@@ -437,7 +438,13 @@
       <div class="status-msg" id="sum-status"></div>
 
       <div class="vocab-block">
-        <div class="vocab-hint">英文內容可以產生「就地標註版」：難字後面直接加音標與中譯，片語說明放段落下方</div>
+        <div class="vocab-hint">英文內容可以產生「就地標註版」：難字後面直接加音標與中譯，片語（idiom）也附音標，說明放段落下方</div>
+        <div style="margin-bottom:8px; font-size:1rem;">
+          <span style="color:var(--muted); margin-right:8px;">難度門檻：</span>
+          <label style="margin-right:12px;"><input type="radio" name="vocab-level" value="B1"> B1 以上</label>
+          <label style="margin-right:12px;"><input type="radio" name="vocab-level" value="B2" checked> B2 以上</label>
+          <label><input type="radio" name="vocab-level" value="C1"> C1 以上</label>
+        </div>
         <button class="btn secondary" id="vocab-go" disabled>英文難字就地標註</button>
         <div class="fauxbar-wrap" id="vocab-progress">
           <div class="fauxbar-label" id="vocab-progress-lb">標註英文難字中…</div>
@@ -1336,6 +1343,7 @@ function currentRange() {
   const pick = document.querySelector('input[name="yt-range"]:checked');
   const mode = pick ? pick.value : "all";
   if (mode === "all") return { startSec: 0, endSec: 0 };
+  if (mode === "first5") return { startSec: 0, endSec: 300 };
   if (mode === "first10") return { startSec: 0, endSec: 600 };
   const a = parseTimeInput(document.getElementById("yt-range-start").value);
   const b = parseTimeInput(document.getElementById("yt-range-end").value);
@@ -1355,7 +1363,7 @@ function refreshRangeNote() {
   note.textContent = r.error
     ? r.error
     : "只處理 " + fmtSec(r.startSec) + "–" + (r.endSec ? fmtSec(r.endSec) : "片尾") +
-      "；摘要與單字也只會根據這段內容。";
+      "；音軌也只下載這一段，摘要與單字同樣只根據這段內容。";
 }
 
 for (const el of document.querySelectorAll('input[name="yt-range"]')) {
@@ -1365,6 +1373,11 @@ document.getElementById("yt-range-start").addEventListener("input", refreshRange
 document.getElementById("yt-range-end").addEventListener("input", refreshRangeNote);
 
 // ---------- 重點英文單字翻譯 ----------
+function vocabLevel() {
+  const el = document.querySelector('input[name="vocab-level"]:checked');
+  return el ? el.value : "B2";
+}
+
 document.getElementById("vocab-go").addEventListener("click", async () => {
   const srcDoc = getDoc(STATE.midDocId);
   if (!srcDoc) { setStatus("vocab-status", "還沒有可標註的內容。", true); return; }
@@ -1382,7 +1395,7 @@ document.getElementById("vocab-go").addEventListener("click", async () => {
     const r = await fetchJson("/api/vocab", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sourceMd }),
+      body: JSON.stringify({ sourceMd, level: vocabLevel() }),
     });
     const result = await pollJob(r.jobId, bar, "vocab-status");
     bar.done();
@@ -1390,7 +1403,7 @@ document.getElementById("vocab-go").addEventListener("click", async () => {
     const vid = addDoc({
       kind: "summary",            // 走同一種文件類型，右欄存檔／複製都能用
       label: srcDoc.label + " · 英文標註",
-      filename: srcDoc.filename + "-annotated",
+      filename: srcDoc.filename + "-annotated-" + vocabLevel(),
       content: result.content,
       sourceLabel: "英文難字就地標註",
       meta: srcDoc.meta
