@@ -453,7 +453,7 @@
         <div class="status-msg" id="vocab-status"></div>
 
         <div style="border-top:1px dashed var(--line); margin:12px 0 10px;"></div>
-        <div class="vocab-hint">也可以只抽成一份「單字清單」：原字、音標、中譯，按出現順序排</div>
+        <div class="vocab-hint">也可以只抽成一份「單字清單」：原字、音標、中譯，加上原文用到它的那一句與中譯，按出現順序排</div>
         <div style="margin-bottom:8px; font-size:1rem;">
           <span style="color:var(--muted); margin-right:8px;">難度門檻：</span>
           <label style="margin-right:12px;"><input type="radio" name="wordlist-level" value="B1"> B1 以上</label>
@@ -1307,7 +1307,10 @@ document.getElementById("sum-go").addEventListener("click", async () => {
 function friendlyError(msg) {
   const m = String(msg || "");
   if (/OAuth session expired|Failed to authenticate|not authenticated|Invalid API key/i.test(m)) {
-    return "Claude 登入已過期。請在終端機執行 claude 重新登入，完成後回來再按一次即可（不用重啟 app）。";
+    return "Claude 登入已過期。在終端機執行 claude auth login 重新登入，" +
+           "完成後回來再按一次即可（不用重啟 app）。" +
+           "如果不想每隔一陣子就重登一次，改用 claude setup-token 產生長期 token，" +
+           "再把它設成 LaunchAgent 的 CLAUDE_CODE_OAUTH_TOKEN 環境變數。";
   }
   if (/rate limit|429|Too Many Requests/i.test(m)) {
     return "被對方網站暫時限流了，等幾分鐘再試一次。";
@@ -1615,7 +1618,9 @@ function tablesToLines(md) {
         const vals = cells(lines[i]);
         out.push("▪ " + vals[0]);
         for (let c = 1; c < vals.length; c++) {
-          if (vals[c] && vals[c] !== "——") out.push("　" + (heads[c] || "") + "：" + vals[c]);
+          // 例句欄用 <br> 把原句和中譯分兩行，貼到 FB 要還原成真的換行
+          const v = vals[c].replace(/<br\s*\/?>/gi, "\n　　");
+          if (v && v !== "——") out.push("　" + (heads[c] || "") + "：" + v);
         }
         out.push("");
         i++;

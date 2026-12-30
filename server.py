@@ -18,7 +18,8 @@ from urllib.parse import urlparse, unquote
 from converters.file_convert import convert_file, AUDIO_VIDEO_EXTS  # noqa: F401 (exts re-export)
 from converters.youtube import probe as youtube_probe, convert as youtube_convert, video_id_from_url
 from converters.audio import convert_audio_file
-from converters.summarize import run_prompt_to_file, fix_annotation_spacing
+from converters.summarize import (run_prompt_to_file, fix_annotation_spacing,
+                                   unverified_quotes)
 from converters.phonetics import fill_phonetics, fill_table_phonetics, dict_loaded
 
 TONE_INSTRUCTIONS = {
@@ -724,8 +725,17 @@ class Handler(BaseHTTPRequestHandler):
                             phase_cb=lambda p: set_job_phase(job_id, p),
                         )
                         content = fill_table_phonetics(content)
+                        notes = []
                         if not dict_loaded():
-                            content += "\n\n> ⚠️ 發音字典未載入，音標為 AI 推測、未經字典校正。\n"
+                            notes.append("⚠️ 發音字典未載入，音標為 AI 推測、未經字典校正。")
+                        bad = unverified_quotes(content, source_text)
+                        if bad:
+                            listed = "；".join(f"{w}（{q[:40]}…）" for w, q in bad[:5])
+                            more = f" 等 {len(bad)} 句" if len(bad) > 5 else ""
+                            notes.append("⚠️ 這幾列的例句在原文裡找不到一模一樣的句子，"
+                                         f"可能被 AI 改寫過：{listed}{more}。")
+                        if notes:
+                            content += "\n\n" + "\n>\n".join("> " + n for n in notes) + "\n"
                         stem = safe_stem(source_md[:-3] if source_md.endswith(".md") else source_md)
                         out_name = f"{stem}-wordlist-{level}.md"
                         (OUTPUTS_DIR / out_name).write_text(content, encoding="utf-8")

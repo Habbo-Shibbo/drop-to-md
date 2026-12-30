@@ -115,3 +115,38 @@ def run_prompt_to_file(template_name: str, params: dict, output_rel_path: str, c
         content = converted
         out_path.write_text(content, encoding="utf-8")
     return content
+
+
+_QUOTE_MAP = str.maketrans({
+    "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
+    "\u2013": "-", "\u2014": "-", "\u2026": " ",
+})
+
+
+def _norm_quote(s: str) -> str:
+    return re.sub(r"\s+", " ", s.translate(_QUOTE_MAP).lower()).strip()
+
+
+def unverified_quotes(table_md: str, source_text: str) -> list:
+    """找出單字清單裡「原文沒有這一句」的例句。
+
+    例句欄要求一字不改地從原文複製，但 prompt 保證不了這件事，AI 很容易
+    順手改寫成更通順的句子。改寫過的句子讀者看不出來，卻會以為原文就這樣寫。
+    這裡做的只是回報，不動內容——誤判好過自作主張刪掉正確的句子。
+
+    回傳 [(單字, 例句原文片段), ...]，全部對得上就是空的。
+    """
+    hay = _norm_quote(source_text)
+    bad = []
+    for line in table_md.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 4 or cells[0] in ("單字", "---") or set(cells[0]) <= set("-: "):
+            continue
+        en = re.split(r"<br\s*/?>", cells[3])[0].strip()
+        # 切頭尾的 … 之後再比，省略號本來就代表句子被截過
+        en = en.strip("\u2026. ")
+        if len(en) < 8:
+            continue
+        if _norm_quote(en) not in hay:
+            bad.append((cells[0], en))
+    return bad
