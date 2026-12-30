@@ -1028,13 +1028,24 @@ const LANG_NAMES = { en: "英文", "zh-TW": "中文", "zh-Hant": "中文", zh: "
 let YT_SRC_LANG = "";
 function showSubtitleModeRow(srcLang) {
   YT_SRC_LANG = srcLang || "";
-  const name = LANG_NAMES[YT_SRC_LANG] || "";
+  // en-GB、pt-BR 這種地區變體查不到就退回主語言代碼，不然會顯示成「全原文逐字稿」。
+  // zh-* 除外：中文的變體在表裡本來就各自列著。
+  const base = String(YT_SRC_LANG).replace(/-orig$/i, "");
+  const name = LANG_NAMES[base] || LANG_NAMES[base.split("-")[0]] || "";
   const srcWord = name || "原文";
   document.getElementById("yt-mode-src-lb").textContent = " 全" + srcWord + "逐字稿";
   document.getElementById("yt-mode-zh-lb").textContent = " 全中文逐字稿";
   document.getElementById("yt-mode-both-lb").textContent = " 一段" + srcWord + "、一段中文";
+  // 來源本來就是中文時，三個選項會變成「全中文／全中文／一段中文、一段中文」
+  // ——翻譯成中文沒有意義，只留原文那一個。
+  const srcIsZh = /^zh/i.test(base);
+  for (const v of ["zh", "both"]) {
+    const el = document.querySelector('input[name="yt-subtitle-mode"][value="' + v + '"]');
+    if (el && el.parentElement) el.parentElement.style.display = srcIsZh ? "none" : "";
+  }
   document.getElementById("yt-subtitle-mode-lb").textContent =
-    name ? "逐字稿要哪一種（來源是" + name + "）：" : "逐字稿要哪一種：";
+    srcIsZh ? "來源是中文，直接輸出中文逐字稿："
+            : (name ? "逐字稿要哪一種（來源是" + name + "）：" : "逐字稿要哪一種：");
   document.querySelector('input[name="yt-subtitle-mode"][value="src"]').checked = true;
   document.getElementById("yt-subtitle-mode-row").style.display = "block";
 }
@@ -1044,7 +1055,7 @@ function currentSubtitleMode() {
   // 後端的模式則是相對於來源語言的（original／translate／bilingual），這裡轉換。
   const el = document.querySelector('input[name="yt-subtitle-mode"]:checked');
   const want = el ? el.value : "src";
-  const srcIsChinese = /^zh/.test(YT_SRC_LANG);
+  const srcIsChinese = /^zh/i.test(String(YT_SRC_LANG).replace(/-orig$/i, ""));
   if (want === "both") return "bilingual";
   if (want === "zh") return srcIsChinese ? "original" : "translate";
   return "original";

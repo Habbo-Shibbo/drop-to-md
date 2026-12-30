@@ -68,19 +68,51 @@ def _run(cmd, timeout, **kw):
 def get_video_info(url: str, timeout: int = 60) -> dict:
     """一次 yt-dlp 呼叫取回標題與長度（秒）。長度給前端算 whisper 預估時間用
     ——沒字幕的長片轉錄約 0.9 倍實時，先告知才不會讓人乾等（2026-08-02 回饋）。"""
-    proc = _run(
-        ["yt-dlp", "--skip-download", "--print", "%(title)s", "--print", "%(duration)s", url],
-        timeout=timeout,
-    )
-    lines = [l.strip() for l in (proc.stdout or "").strip().splitlines() if l.strip()]
-    title = lines[0] if lines else ""
-    duration = 0
-    if len(lines) >= 2:
-        try:
-            duration = int(float(lines[1]))
-        except ValueError:
-            duration = 0
-    return {"title": title or url, "duration": duration}
+    proc = _run(["yt-dlp", "--skip-download", "-J", url], timeout=timeout)
+    try:
+        d = json.loads(proc.stdout or "{}")
+    except ValueError:
+        d = {}
+    try:
+        duration = int(float(d.get("duration") or 0))
+    except (TypeError, ValueError):
+        duration = 0
+    return {
+        "title": d.get("title") or url,
+        "duration": duration,
+        # 影片原文語言。拿它挑字幕軌，不要照偏好順序挑——YouTube 的自動字幕
+        # 會提供上百種機翻語言，照「中文優先」挑的話，英文影片永遠抓到機翻中文。
+        "language": (d.get("language") or "").strip(),
+        "subtitles": sorted((d.get("subtitles") or {}).keys()),
+        "autoCaptions": sorted((d.get("automatic_captions") or {}).keys()),
+    }
+
+
+def pick_track(orig: str, available: list, prefer_zh_fallback: list) -> str:
+    """從 available 裡挑一條字幕軌，優先原文語言。
+
+    原文是 en 時 available 可能只有 en-GB，`--sub-langs en` 匹配不到（yt-dlp
+    不做前綴匹配），所以這裡自己做：完全相同 → <orig>-orig（自動字幕的原始軌，
+    其餘都是它的機翻）→ 前綴相同（en 對上 en-GB）。原文語言不明或都沒有，
+    才退回偏好清單。
+    """
+    if not available:
+        return ""
+    o = (orig or "").lower()
+    if o:
+        for want in (o, f"{o}-orig"):
+            for k in available:
+                if k.lower() == want:
+                    return k
+        for k in available:
+            kl = k.lower()
+            if kl.split("-")[0] == o.split("-")[0] and not kl.endswith("-orig"):
+                return k
+    for want in prefer_zh_fallback:
+        for k in available:
+            if k.lower() == want.lower():
+                return k
+    return available[0]
 
 
 def get_video_title(url: str, timeout: int = 60) -> str:
@@ -105,37 +137,37 @@ def fetch_subtitles(url: str, work_dir: Path, cfg: dict, timeout: int = 90) -> d
         except OSError:
             pass
 
-    # 第一階段：只要官方字幕（--write-subs），不要自動字幕
-    proc1 = _run(
-        ["yt-dlp", "--skip-download", "--write-subs", "--sub-langs", sub_langs,
-         "-o", f"work/{vid}", url],
-        timeout=timeout, cwd=str(ROOT),
-    )
-    official_files = sorted(work_dir.glob(f"{vid}.*.vtt"))
+    # 先問清楚這支有哪些字幕軌、原文是什麼語言，再決定抓哪一條。
+    # 舊版是「照偏好清單 zh-TW,...,en 直接要」，有兩個錯：en 匹配不到 en-GB，
+    # 而且自動字幕有上百種機翻語言、中文必定存在，英文影片會抓到機翻中文。
+    vinfo = get_video_info(url, timeout=timeout)
+    title = vinfo["title"]
+    orig = vinfo.get("language") or ""
+    prefer = [s.strip() for s in sub_langs.split(",") if s.strip()]
 
     source = None
     vtt_path = None
     sub_lang = None
 
-    if official_files:
-        vtt_path = official_files[0]
-        sub_lang = vtt_path.suffixes[-2].lstrip(".") if len(vtt_path.suffixes) >= 2 else ""
-        source = "subs"
-    else:
-        # 第二階段：官方沒有 → 試自動字幕
-        proc2 = _run(
-            ["yt-dlp", "--skip-download", "--write-auto-subs", "--sub-langs", sub_langs,
-             "-o", f"work/{vid}", url],
-            timeout=timeout, cwd=str(ROOT),
-        )
-        auto_files = sorted(work_dir.glob(f"{vid}.*.vtt"))
-        if auto_files:
-            vtt_path = auto_files[0]
-            sub_lang = vtt_path.suffixes[-2].lstrip(".") if len(vtt_path.suffixes) >= 2 else ""
-            source = "auto-subs"
+    want = pick_track(orig, vinfo.get("subtitles") or [], prefer)
+    if want:
+        _run(["yt-dlp", "--skip-download", "--write-subs", "--sub-langs", want,
+              "-o", f"work/{vid}", url], timeout=timeout, cwd=str(ROOT))
+        got = sorted(work_dir.glob(f"{vid}.*.vtt"))
+        if got:
+            vtt_path, source = got[0], "subs"
 
-    vinfo = get_video_info(url, timeout=timeout)
-    title = vinfo["title"]
+    if not vtt_path:
+        want = pick_track(orig, vinfo.get("autoCaptions") or [], prefer)
+        if want:
+            _run(["yt-dlp", "--skip-download", "--write-auto-subs", "--sub-langs", want,
+                  "-o", f"work/{vid}", url], timeout=timeout, cwd=str(ROOT))
+            got = sorted(work_dir.glob(f"{vid}.*.vtt"))
+            if got:
+                vtt_path, source = got[0], "auto-subs"
+
+    if vtt_path:
+        sub_lang = vtt_path.suffixes[-2].lstrip(".") if len(vtt_path.suffixes) >= 2 else ""
 
     return {
         "vid": vid,
